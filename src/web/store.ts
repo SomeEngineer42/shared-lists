@@ -1,9 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 import { splitAmount } from "../shared/amounts";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
-import type { Credentials, Item, List } from "../shared/protocol";
+import type { AccountAnswer, Credentials, Item, List } from "../shared/protocol";
+import { api, RequestError } from "./api";
 import { GroupClient } from "./group-client";
-import { newId, storage } from "./storage";
+import { go, links } from "./router";
+import { newId, storage, type StoredAccount } from "./storage";
 
 export interface Toast {
   text: string;
@@ -15,21 +17,41 @@ const REJECTED = {
   full: "This group is full. Delete some items or lists to make room.",
 };
 
-/** Everything the app shows: the groups on this device and a short message. */
+/** How often returning to the app checks for groups joined or left on another device. */
+const ACCOUNT_CHECK = 5 * 60 * 1000;
+const RETURN_TO = "return-to";
+
+/** Everything the app shows: the account, the groups on this device and a short message. */
 class Store {
   groups: GroupClient[] = [];
+  account: StoredAccount | null = null;
+  /** Whether the service offers Google sign-in. Null until it has answered. */
+  google: boolean | null = null;
+  /** True from coming back from Google until the person's lists are here. */
+  signingIn = false;
   toast: Toast | null = null;
   private toastTimer = 0;
+  private accountCheckedAt = 0;
+  private accountSync: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
   start(): void {
+    this.account = storage.account();
     this.syncGroups();
+    void this.finishSignIn();
     storage.onChange((what) => {
-      if ("groups" in what) this.syncGroups();
+      if ("groups" in what) {
+        this.account = storage.account();
+        this.syncGroups();
+      }
       else this.group(what.groupId)?.reload();
     });
     const wake = () => {
-      if (document.visibilityState === "visible") for (const g of this.groups) g.wake();
+      if (document.visibilityState !== "visible") return;
+      for (const g of this.groups) g.wake();
+      if (this.google === null || Date.now() - this.accountCheckedAt > ACCOUNT_CHECK) {
+        void this.syncAccount().catch(() => {});
+      }
     };
     addEventListener("online", wake);
     document.addEventListener("visibilitychange", wake);
@@ -45,14 +67,128 @@ class Store {
   addGroup(credentials: Credentials): GroupClient {
     storage.addGroup(credentials);
     this.syncGroups();
+    if (this.account) void this.syncAccount().catch(() => {});
     // Asks the browser not to clear the lists when it is short of space.
     void navigator.storage?.persist?.();
     return this.group(credentials.groupId)!;
   }
 
   forgetGroup(id: string): void {
+    const group = this.group(id);
     storage.removeGroup(id);
     this.syncGroups();
+    if (this.account && group) {
+      const { groupId, memberId } = group.credentials;
+      storage.setLeft([...storage.left(), { groupId, memberId }]);
+      void this.syncAccount().catch(() => {});
+    }
+  }
+
+  /** Remembers what was open, because the app starts again after a visit to Google. */
+  beforeSignIn(): void {
+    sessionStorage.setItem(RETURN_TO, location.pathname + location.hash);
+  }
+
+  /** Signs out and removes the account's lists from this device. Throws if it can't be reached. */
+  async signOut(): Promise<void> {
+    // Makes sure that the account has every group before this device drops them.
+    await this.syncAccount();
+    await api.signOut();
+    for (const group of storage.groups()) if (group.inAccount) storage.removeGroup(group.groupId);
+    storage.clearAccount();
+    storage.setMyName("");
+    this.account = null;
+    this.syncGroups();
+  }
+
+  /**
+   * Brings this device and the account in line. One runs at a time, so that each starts from what
+   * the last one stored.
+   */
+  syncAccount(): Promise<void> {
+    const next = this.accountSync.then(async () => {
+      const add = storage
+        .groups()
+        .filter((g) => !g.inAccount)
+        .map(({ groupId, memberId, token }) => ({ groupId, memberId, token }));
+      const left = storage.left();
+      const answer = await api.syncAccount(add, left);
+      this.accountCheckedAt = Date.now();
+      if (left.length > 0) {
+        const heard = new Set(left.map((l) => l.memberId));
+        storage.setLeft(storage.left().filter((l) => !heard.has(l.memberId)));
+      }
+      this.follow(answer);
+    });
+    this.accountSync = next.catch(() => {});
+    return next;
+  }
+
+  private follow({ google, account }: AccountAnswer): void {
+    this.google = google;
+    if (!account) {
+      if (this.account) {
+        storage.clearAccount();
+        this.account = null;
+        this.show({ text: "You’ve been signed out. Your lists are still on this device." });
+      }
+      return this.changed();
+    }
+
+    storage.setAccount(account);
+    this.account = storage.account();
+    if (!storage.myName()) storage.setMyName(account.name);
+    const theirs = new Map(account.groups.map((g) => [g.groupId, g]));
+    for (const local of storage.groups()) {
+      const known = theirs.get(local.groupId);
+      if (known) storage.addGroup({ ...known, inAccount: true });
+      else if (local.inAccount) storage.removeGroup(local.groupId);
+      theirs.delete(local.groupId);
+    }
+    const left = storage.left();
+    for (const group of theirs.values()) {
+      // Left while the answer was on its way.
+      if (left.some((l) => l.memberId === group.memberId)) continue;
+      storage.addGroup({ ...group, inAccount: true });
+    }
+    this.syncGroups();
+  }
+
+  /** Reads how a visit to Google ended, and gets the account's lists. */
+  private async finishSignIn(): Promise<void> {
+    const outcome = new URLSearchParams(location.search).get("signin");
+    if (outcome) {
+      go(sessionStorage.getItem(RETURN_TO) ?? links.home, { replace: true });
+      sessionStorage.removeItem(RETURN_TO);
+    }
+    if (outcome === "failed") this.show({ text: "Signing in with Google didn’t work. Try again." });
+    this.signingIn = outcome === "ok" || outcome === "new";
+    try {
+      await this.syncAccount();
+      const joining = location.pathname.startsWith("/join");
+      if (outcome === "new" && this.account && storage.groups().length === 0 && !joining) {
+        await this.startGroup("Home", this.account.name, true);
+      }
+      if (this.signingIn && location.pathname === links.account) go(links.home, { replace: true });
+    } catch (error) {
+      // Nobody asked for the check that runs on every start, so it fails silently.
+      if (this.signingIn && error instanceof RequestError) this.show({ text: error.message });
+    }
+    this.signingIn = false;
+    // When the service can't be asked, people can still start without an account.
+    this.google ??= false;
+    this.changed();
+  }
+
+  /** Creates a group, and optionally the two lists most people want first. */
+  async startGroup(groupName: string, memberName: string, starterLists: boolean): Promise<void> {
+    const credentials = await api.createGroup(groupName, memberName);
+    storage.setMyName(memberName);
+    const group = this.addGroup(credentials);
+    if (starterLists) {
+      addList(group, "Shopping");
+      addList(group, "To-do", false);
+    }
   }
 
   show(toast: Toast): void {

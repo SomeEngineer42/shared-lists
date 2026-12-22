@@ -10,7 +10,7 @@ import {
   type ServerMessage,
 } from "../../src/shared/protocol";
 
-const worker = (exports as unknown as { default: Fetcher }).default;
+export const worker = (exports as unknown as { default: Fetcher }).default;
 
 export async function call(
   method: string,

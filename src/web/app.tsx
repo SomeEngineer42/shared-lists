@@ -1,3 +1,4 @@
+import { AccountPage } from "./pages/account";
 import { GroupPage } from "./pages/group";
 import { HomePage } from "./pages/home";
 import { JoinPage } from "./pages/join";
@@ -8,11 +9,13 @@ import { store, useStore } from "./store";
 
 export function App() {
   const route = useRoute();
-  const { groups, toast } = useStore();
+  const { groups, toast, signingIn } = useStore();
   const group = "groupId" in route ? groups.find((g) => g.id === route.groupId) : undefined;
 
   let page;
-  if (route.page === "join") page = <JoinPage key={route.groupId} {...route} />;
+  if (signingIn) page = <main class="page welcome">Getting your lists…</main>;
+  else if (route.page === "join") page = <JoinPage key={route.groupId} {...route} />;
+  else if (route.page === "account") page = <AccountPage />;
   else if (groups.length === 0) page = <WelcomePage />;
   else if (route.page === "home") page = <HomePage groups={groups} />;
   else if (!group) page = <Missing />;

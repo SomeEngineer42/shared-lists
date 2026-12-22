@@ -3,14 +3,18 @@ import { LIMITS } from "../../shared/limits";
 import type { GroupClient } from "../group-client";
 import { Dialog, Icon, LineForm, SyncNote } from "../parts";
 import { go, links } from "../router";
-import { addList } from "../store";
+import { addList, useStore } from "../store";
 import { NewGroupForm } from "./welcome";
 
 export function HomePage({ groups }: { groups: GroupClient[] }) {
+  const { account, google } = useStore();
   const [creating, setCreating] = useState(false);
   return (
     <main class="page">
-      <h1>My lists</h1>
+      <header class="title">
+        <h1>My lists</h1>
+        {(account || google) && <a href={links.account}>{account ? "Account" : "Sign in"}</a>}
+      </header>
       <SyncNote groups={groups} />
       {groups.map((group) => (
         <GroupSection key={group.id} group={group} />

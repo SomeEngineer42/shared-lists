@@ -144,6 +144,22 @@ export interface Credentials {
   token: string;
 }
 
+/** A group someone left, and who they were in it. */
+export type LeftGroup = Pick<Credentials, "groupId" | "memberId">;
+
+export interface AccountInfo {
+  name: string;
+  email: string;
+  groups: Credentials[];
+}
+
+export interface AccountAnswer {
+  /** Whether this service offers Google sign-in. */
+  google: boolean;
+  /** Null when nobody is signed in on this browser. */
+  account: AccountInfo | null;
+}
+
 export interface Invite {
   secret: string;
   expires: number;

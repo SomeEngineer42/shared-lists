@@ -14,6 +14,9 @@ export const LIMITS = {
    */
   rowsPerGroup: 1000,
   membersPerGroup: 50,
+  groupsPerAccount: 50,
+  sessionsPerAccount: 50,
+  email: 254,
   changesPerMemberPerDay: 200,
   opsPerPush: 50,
   /** Characters in one message to the server. */
@@ -29,5 +32,9 @@ export const INVITE_LIFETIME = 7 * DAY;
 export const DELETED_LIFETIME = 30 * DAY;
 /** An owner or member who hasn't used the group for this long no longer counts as active. */
 export const INACTIVE_AFTER = 60 * DAY;
+/** Someone who doesn't open the app for this long has to sign in again. Browsers allow 400 days. */
+export const SESSION_LIFETIME = 365 * DAY;
+/** A session is renewed at most this often, because each renewal is a written row. */
+export const SESSION_REFRESH = 30 * DAY;
 /** After a pause ends, devices come back at random times within this window. */
 export const RESUME_SPREAD = 30 * 60 * 1000;
