@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shared-lists",
+  "main": "src/server/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "single-page-application",
+    // Everything else is served as a static file, which is free and unlimited.
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GROUPS", "class_name": "Group" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Group"] }],
+  "ratelimits": [
+    // Per address and approximate. They slow down floods; the group enforces the exact limits.
+    { "name": "CREATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+    { "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "vars": {
+    // How hard devices may use the service: "live", "batch" or "open". See src/server/pace.ts.
+    "PACE": "live"
+  },
+  "observability": { "enabled": false }
+}

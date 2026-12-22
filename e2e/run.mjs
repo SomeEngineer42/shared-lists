@@ -1,0 +1,193 @@
+// Runs the built app on a local copy of the service and uses it as two people would.
+// Set CHROME to the path of a Chrome or Chromium if it isn't in the usual place.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const PORT = 8799;
+const URL = `http://localhost:${PORT}`;
+const SHOTS = "e2e/shots";
+mkdirSync(SHOTS, { recursive: true });
+
+const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
+const server = spawn(
+  "npx",
+  ["wrangler", "dev", "--port", PORT, "--persist-to", data, "--show-interactive-dev-session=false"],
+  { stdio: ["ignore", "pipe", "pipe"], detached: true },
+);
+let log = "";
+for (const stream of [server.stdout, server.stderr]) stream.on("data", (d) => (log += d));
+
+const step = async (name, action) => {
+  await action();
+  console.log(`✓ ${name}`);
+};
+
+async function ready() {
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(URL).then((r) => r.ok, () => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error("The server didn't start");
+}
+
+let browser;
+try {
+  await ready();
+  browser = await chromium.launch(
+    process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" },
+  );
+  const person = async (options = {}) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 760 }, ...options });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => problems.push(e.message));
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    return { context, page };
+  };
+  const problems = [];
+  const ana = await person();
+  const ben = await person({ colorScheme: "dark" });
+  const item = (page, text) => page.locator(".items li", { hasText: text });
+  const add = async (page, text) => {
+    await page.getByLabel("Add an item").fill(text);
+    await page.keyboard.press("Enter");
+  };
+  let link;
+
+  await step("Ana starts and gets two lists", async () => {
+    await ana.page.goto(URL);
+    await ana.page.screenshot({ path: `${SHOTS}/1-welcome.png` });
+    await ana.page.getByLabel("Your name").fill("Ana");
+    await ana.page.getByRole("button", { name: "Start my lists" }).click();
+    await ana.page.getByRole("link", { name: "Shopping" }).waitFor();
+    await ana.page.getByRole("link", { name: "To-do" }).waitFor();
+  });
+
+  await step("Ana invites Ben with a link", async () => {
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    link = await ana.page.getByLabel("Invite link").inputValue();
+    await ben.page.goto(link);
+    await ben.page.getByRole("heading", { name: "Join Home" }).waitFor();
+    await ben.page.getByLabel("Your name").fill("Ben");
+    await ben.page.screenshot({ path: `${SHOTS}/2-join.png` });
+    await ben.page.getByRole("button", { name: "Join" }).click();
+    await ana.page.locator(".members").getByText("Ben").waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/3-group.png`, fullPage: true });
+  });
+
+  await step("Items are sorted and appear for the other person live", async () => {
+    await ana.page.getByRole("link", { name: "My lists" }).click();
+    await ana.page.getByRole("link", { name: "Shopping" }).click();
+    await ben.page.getByRole("link", { name: "Shopping" }).click();
+    for (const text of ["2 lb pasta", "Milk", "6 bananas", "Birthday present"]) {
+      await add(ana.page, text);
+    }
+    await item(ben.page, "pasta").getByText("2 lb").waitFor();
+    const headings = await ben.page.locator(".category h2").allTextContents();
+    assert.deepEqual(headings, [
+      "Fruit and vegetables",
+      "Dairy and eggs",
+      "Pasta, rice and grains",
+      "Other",
+    ]);
+  });
+
+  await step("A chosen category is remembered for everyone", async () => {
+    await item(ben.page, "Birthday present").getByRole("button").click();
+    await ben.page.getByLabel("Category").selectOption("household");
+    await ben.page.getByLabel("Note").fill("Something for the garden");
+    await ben.page.screenshot({ path: `${SHOTS}/4-edit.png` });
+    await ben.page.getByRole("button", { name: "Save" }).click();
+    await item(ana.page, "Something for the garden").waitFor();
+    await add(ana.page, "birthday presents");
+    await ana.page.locator('[aria-label="Household"] li').nth(1).waitFor();
+  });
+
+  await step("Ticking an item shows for the other person", async () => {
+    await item(ben.page, "Milk").getByRole("checkbox").click();
+    await ana.page.getByText("Completed (1)").waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/5-list.png` });
+    await ben.page.getByText("Completed (1)").click();
+    await ben.page.screenshot({ path: `${SHOTS}/6-list-dark.png` });
+  });
+
+  await step("Changes made offline survive a restart and sync later", async () => {
+    await ben.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await ben.page.waitForFunction(() =>
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.open(k).then((c) => c.keys()))))
+        .then((files) => files.flat().length >= 7),
+    );
+    await ben.context.setOffline(true);
+    await add(ben.page, "Coffee");
+    await item(ben.page, "bananas").getByRole("checkbox").click();
+    await ben.page.reload();
+    await item(ben.page, "Coffee").waitFor();
+    await ben.page.getByText("Your changes are saved here").waitFor();
+    await ben.page.screenshot({ path: `${SHOTS}/7-offline.png` });
+    await add(ana.page, "Bread");
+    assert.equal(await item(ana.page, "Coffee").count(), 0);
+    await ben.context.setOffline(false);
+    await item(ana.page, "Coffee").waitFor();
+    await ana.page.getByText("Completed (2)").waitFor();
+    await item(ben.page, "Bread").waitFor();
+  });
+
+  await step("Deleting can be undone", async () => {
+    await item(ana.page, "Bread").getByRole("button").click();
+    await ana.page.getByRole("button", { name: "Delete" }).click();
+    await item(ben.page, "Bread").waitFor({ state: "detached" });
+    await ana.page.getByRole("button", { name: "Undo" }).click();
+    await item(ben.page, "Bread").waitFor();
+
+    await ana.page.getByLabel("List options").click();
+    await ana.page.getByRole("dialog").waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/8-options.png` });
+    await ana.page.getByRole("button", { name: "Delete this list" }).click();
+    await ben.page.getByText("That list isn’t on this device").waitFor();
+    await ana.page.getByRole("button", { name: "Undo" }).click();
+    await item(ben.page, "Bread").waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/9-home.png` });
+  });
+
+  await step("Two open tabs stay the same", async () => {
+    const second = await ana.context.newPage();
+    await second.goto(URL);
+    await second.getByRole("link", { name: "To-do" }).click();
+    await ana.page.getByRole("link", { name: "To-do" }).click();
+    await add(second, "2 week checkup for the cat");
+    await item(ana.page, "2 week checkup for the cat").waitFor();
+    assert.equal(await ana.page.locator(".category h2").count(), 0);
+    await second.close();
+  });
+
+  await step("A removed person loses the lists at once", async () => {
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "2 people" }).click();
+    await ana.page.getByRole("button", { name: "Ben" }).click();
+    await ana.page.getByRole("button", { name: "Remove from group" }).click();
+    await ben.page.getByText("You’re no longer in Home").waitFor();
+    const left = await ben.page.evaluate(() => Object.keys(localStorage));
+    assert.deepEqual(left.sort(), ["groups", "my-name"]);
+    const late = await person();
+    await late.page.goto(link);
+    await late.page.getByText("expired or was cancelled").waitFor();
+  });
+
+  // Being offline and opening a dead invite are part of the test, and Chrome logs both.
+  const unexpected = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|status of 410/.test(p));
+  assert.deepEqual(unexpected, []);
+  console.log("All steps passed");
+} catch (error) {
+  console.error(error);
+  console.error(log.slice(-2000));
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  process.kill(-server.pid);
+  rmSync(data, { recursive: true, force: true });
+}

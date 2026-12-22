@@ -1,0 +1,76 @@
+import { useState } from "preact/hooks";
+import { LIMITS } from "../../shared/limits";
+import type { GroupClient } from "../group-client";
+import { Dialog, Icon, LineForm, SyncNote } from "../parts";
+import { go, links } from "../router";
+import { addList } from "../store";
+import { NewGroupForm } from "./welcome";
+
+export function HomePage({ groups }: { groups: GroupClient[] }) {
+  const [creating, setCreating] = useState(false);
+  return (
+    <main class="page">
+      <h1>My lists</h1>
+      <SyncNote groups={groups} />
+      {groups.map((group) => (
+        <GroupSection key={group.id} group={group} />
+      ))}
+      <button type="button" class="button secondary" onClick={() => setCreating(true)}>
+        New group
+      </button>
+      {creating && (
+        <Dialog title="New group" onClose={() => setCreating(false)}>
+          <NewGroupForm />
+        </Dialog>
+      )}
+    </main>
+  );
+}
+
+function GroupSection({ group }: { group: GroupClient }) {
+  const [adding, setAdding] = useState(false);
+  const { lists, items } = group.view;
+  const people = group.snapshot?.group.members.length ?? 1;
+  return (
+    <section class="group">
+      <header>
+        <h2>{group.snapshot?.group.name ?? "Loading…"}</h2>
+        <a class="people" href={links.group(group.id)}>
+          <Icon name="people" />
+          {people > 1 ? `${people} people` : "Share"}
+        </a>
+      </header>
+      <ul class="lists">
+        {lists.map((list) => {
+          const open = items.get(list.id)!.filter((item) => !item.done).length;
+          return (
+            <li key={list.id}>
+              <a href={links.list(group.id, list.id)}>
+                <span class="name">{list.name}</span>
+                <span class="count" aria-label={`${open} left`}>
+                  {open || ""}
+                </span>
+                <Icon name="chevron" />
+              </a>
+            </li>
+          );
+        })}
+        <li>
+          {adding ? (
+            <LineForm
+              label="List name"
+              button="Add"
+              maxLength={LIMITS.listName}
+              onSubmit={(name) => go(links.list(group.id, addList(group, name)))}
+            />
+          ) : (
+            <button type="button" class="new-list" onClick={() => setAdding(true)}>
+              <Icon name="plus" />
+              New list
+            </button>
+          )}
+        </li>
+      </ul>
+    </section>
+  );
+}

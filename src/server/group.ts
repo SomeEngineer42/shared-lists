@@ -1,0 +1,625 @@
+import { DurableObject } from "cloudflare:workers";
+import type { CategoryId } from "../shared/categories";
+import {
+  DELETED_LIFETIME,
+  INACTIVE_AFTER,
+  INVITE_LIFETIME,
+  LIMITS,
+} from "../shared/limits";
+import { mergeChoice, mergeItem, mergeList, type Stamped } from "../shared/merge";
+import {
+  CLOSE,
+  WS_PROTOCOL,
+  WS_TOKEN_PREFIX,
+  type ApiError,
+  type CategorySource,
+  type Choice,
+  type GroupInfo,
+  type Invite,
+  type Item,
+  type List,
+  type Op,
+  type RejectReason,
+  type Role,
+  type ServerMessage,
+} from "../shared/protocol";
+import { isOp, parseMessage } from "../shared/validate";
+import { randomToken, sameSecret, sha256 } from "./crypto";
+import type { Env } from "./env";
+import { holdUntilReset, servicePace } from "./pace";
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: ApiError };
+
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const fail = (error: ApiError): Result<never> => ({ ok: false, error });
+
+interface Settings {
+  name: string;
+  membersCanInvite: boolean;
+  invite: Invite | null;
+}
+
+/**
+ * Everything that changes with nearly every push, kept in one row. Written rows are the scarcest
+ * part of Cloudflare's free plan, and this way a push costs one row plus one per changed item.
+ */
+interface State {
+  seq: number;
+  /** Devices that last synced before this can't be told about every deletion, so they start over. */
+  purgedSeq: number;
+  rows: number;
+  /** UTC day that `changes` counts, by member id. */
+  day: string;
+  changes: Record<string, number>;
+  /** When each member last opened the app or changed something, by member id. */
+  active: Record<string, number>;
+}
+
+type MemberRow = { id: string; name: string; role: Role; token: string; joined: number };
+type ListRow = {
+  id: string;
+  name: string;
+  shopping: number;
+  pos: number;
+  deleted: number;
+  stamps: string;
+};
+type ItemRow = {
+  id: string;
+  list_id: string;
+  text: string;
+  quantity: number | null;
+  unit: string;
+  note: string;
+  category: CategoryId;
+  category_source: CategorySource;
+  done: number;
+  pos: number;
+  deleted: number;
+  by_member: string;
+  stamps: string;
+};
+
+type ChoiceRow = { id: string; category: CategoryId; stamps: string };
+
+type Saved =
+  | { k: "list"; row: Stamped<List> }
+  | { k: "item"; row: Stamped<Item> }
+  | { k: "choice"; row: Stamped<Choice> };
+
+const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
+
+const toList = (r: ListRow): Stamped<List> => ({
+  id: r.id,
+  name: r.name,
+  shopping: r.shopping === 1,
+  pos: r.pos,
+  deleted: r.deleted === 1,
+  stamps: JSON.parse(r.stamps),
+});
+
+const toItem = (r: ItemRow): Stamped<Item> => ({
+  id: r.id,
+  listId: r.list_id,
+  text: r.text,
+  quantity: r.quantity,
+  unit: r.unit,
+  note: r.note,
+  category: r.category,
+  categorySource: r.category_source,
+  done: r.done === 1,
+  pos: r.pos,
+  deleted: r.deleted === 1,
+  by: r.by_member,
+  stamps: JSON.parse(r.stamps),
+});
+
+const toChoice = (r: ChoiceRow): Stamped<Choice> => ({
+  id: r.id,
+  category: r.category,
+  stamps: JSON.parse(r.stamps),
+});
+
+function withoutStamps<T extends object>(row: Stamped<T>): T {
+  const { stamps: _, ...rest } = row;
+  return rest as unknown as T;
+}
+
+/** One group of people and the lists they share. Each group has its own small database. */
+export class Group extends DurableObject<Env> {
+  private readonly sql = this.ctx.storage.sql;
+  private readonly recent = new Map<WebSocket, { since: number; count: number }>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Answered without waking the group, so idle connections cost nothing.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  // ---- Requests from the worker ----
+
+  async create(name: string, memberName: string): Promise<{ memberId: string; token: string }> {
+    // WITHOUT ROWID keeps each write to one row; a separate primary key index would double it.
+    this.sql.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+      CREATE TABLE members (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
+        token TEXT NOT NULL, joined INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE lists (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, shopping INTEGER NOT NULL, pos REAL NOT NULL,
+        deleted INTEGER NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE items (
+        id TEXT PRIMARY KEY, list_id TEXT NOT NULL, text TEXT NOT NULL, quantity REAL,
+        unit TEXT NOT NULL, note TEXT NOT NULL, category TEXT NOT NULL,
+        category_source TEXT NOT NULL, done INTEGER NOT NULL, pos REAL NOT NULL, deleted INTEGER NOT NULL,
+        by_member TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE choices (
+        id TEXT PRIMARY KEY, category TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
+      ) WITHOUT ROWID;
+    `);
+    this.settings = { name, membersCanInvite: false, invite: null };
+    this.state = { seq: 0, purgedSeq: 0, rows: 0, day: "", changes: {}, active: {} };
+    return this.addMember(memberName, "owner");
+  }
+
+  async preview(secret: string): Promise<Result<{ name: string; members: number }>> {
+    if (!(await this.inviteWorks(secret))) return fail("invite-invalid");
+    return ok({ name: this.settings.name, members: this.members().length });
+  }
+
+  async join(
+    secret: string,
+    memberName: string,
+  ): Promise<Result<{ memberId: string; token: string }>> {
+    if (!(await this.inviteWorks(secret))) return fail("invite-invalid");
+    if (this.members().length >= LIMITS.membersPerGroup) return fail("group-full");
+    const member = await this.addMember(memberName, "member");
+    this.broadcastGroup();
+    return ok(member);
+  }
+
+  async getInvite(token: string): Promise<Result<Invite>> {
+    const me = await this.authenticate(token);
+    const settings = me && this.settings;
+    if (!settings || !(me.role === "owner" || settings.membersCanInvite)) return fail("forbidden");
+    if (settings.invite && settings.invite.expires > Date.now()) return ok(settings.invite);
+    const invite = { secret: randomToken(16), expires: Date.now() + INVITE_LIFETIME };
+    this.settings = { ...settings, invite };
+    return ok(invite);
+  }
+
+  async cancelInvite(token: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (me?.role !== "owner") return fail("forbidden");
+    this.settings = { ...this.settings, invite: null };
+    return ok(null);
+  }
+
+  async updateSettings(
+    token: string,
+    patch: { name?: string; membersCanInvite?: boolean },
+  ): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (me?.role !== "owner") return fail("forbidden");
+    const next = { ...this.settings, ...patch };
+    // A link a member made or saw stops working once members may no longer invite.
+    if (patch.membersCanInvite === false) next.invite = null;
+    this.settings = next;
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  async renameMe(token: string, name: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    this.sql.exec("UPDATE members SET name = ? WHERE id = ?", name, me.id);
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  async promote(token: string, memberId: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (me?.role !== "owner") return fail("forbidden");
+    if (!this.member(memberId)) return fail("not-found");
+    this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", memberId);
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  /** Leaves the group, or removes someone else from it. */
+  async removeMember(token: string, memberId: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    const target = this.member(memberId);
+    if (!target) return fail("not-found");
+    // Owners can't remove each other, so nobody can be pushed out of a list they own.
+    if (target.id !== me.id && (me.role !== "owner" || target.role === "owner")) {
+      return fail("forbidden");
+    }
+
+    const remaining = this.members().filter((m) => m.id !== target.id);
+    if (remaining.length === 0) {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+    } else {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("DELETE FROM members WHERE id = ?", target.id);
+        const state = this.state;
+        if (!remaining.some((m) => m.role === "owner")) {
+          const cutoff = Date.now() - INACTIVE_AFTER;
+          const heir = remaining.find((m) => (state.active[m.id] ?? 0) > cutoff) ?? remaining[0]!;
+          this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", heir.id);
+        }
+        delete state.active[target.id];
+        delete state.changes[target.id];
+        this.state = state;
+        // They may have seen the current link, which would let them straight back in.
+        this.settings = { ...this.settings, invite: null };
+      });
+    }
+    for (const ws of this.ctx.getWebSockets(target.id)) ws.close(CLOSE.removed, "removed");
+    if (remaining.length > 0) this.broadcastGroup();
+    return ok(null);
+  }
+
+  // ---- Live connections ----
+
+  override async fetch(request: Request): Promise<Response> {
+    const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(/\s*,\s*/);
+    if (request.headers.get("Upgrade") !== "websocket" || !offered.includes(WS_PROTOCOL)) {
+      return new Response("Expected a WebSocket", { status: 426 });
+    }
+    const { 0: client, 1: server } = new WebSocketPair();
+    const response = new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { "Sec-WebSocket-Protocol": WS_PROTOCOL },
+    });
+
+    // Browsers hide the HTTP status of a refused WebSocket, so refusals are sent as close codes.
+    const refuse = (code: number, reason: string) => {
+      server.accept();
+      server.close(code, reason);
+      return response;
+    };
+    if (!this.exists()) return refuse(CLOSE.noGroup, "no such group");
+    const token = offered.find((p) => p.startsWith(WS_TOKEN_PREFIX))?.slice(WS_TOKEN_PREFIX.length);
+    const me = await this.authenticate(token ?? "");
+    if (!me) return refuse(CLOSE.removed, "not a member");
+
+    const open = this.ctx.getWebSockets(me.id);
+    if (open.length >= LIMITS.connectionsPerMember) open[0]!.close(1013, "too many connections");
+
+    this.ctx.acceptWebSocket(server, [me.id]);
+    server.serializeAttachment(me.id);
+
+    const url = new URL(request.url);
+    // An automatic client, such as Home Assistant, is connected all the time. Only a person opening
+    // the app counts as activity, and once a day is enough to record it.
+    if (url.searchParams.get("client") !== "automatic") {
+      const state = this.state;
+      const now = Date.now();
+      if (utcDay(state.active[me.id] ?? 0) !== utcDay(now)) {
+        state.active[me.id] = now;
+        this.state = state;
+      }
+    }
+    this.send(server, this.hello(me.id, Number(url.searchParams.get("since") ?? -1)));
+    return response;
+  }
+
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const now = Date.now();
+    const seen = this.recent.get(ws);
+    const window = seen && now - seen.since < 10_000 ? seen : { since: now, count: 0 };
+    window.count++;
+    this.recent.set(ws, window);
+    if (window.count > LIMITS.messagesPerTenSeconds) return ws.close(CLOSE.tooFast, "too fast");
+
+    const memberId = ws.deserializeAttachment() as string;
+    if (!this.exists() || !this.member(memberId)) return ws.close(CLOSE.removed, "removed");
+    const msg = typeof data === "string" ? parseMessage(data) : null;
+    if (!msg) return ws.close(1008, "invalid message");
+
+    const state = this.state;
+    if (state.day !== utcDay(now)) {
+      state.day = utcDay(now);
+      state.changes = {};
+    }
+    const used = state.changes[memberId] ?? 0;
+    if (used + msg.ops.length > LIMITS.changesPerMemberPerDay) {
+      return this.send(ws, { t: "pace", id: msg.id, pace: holdUntilReset(now) });
+    }
+
+    const lists = new Map<string, List>();
+    const items = new Map<string, Item>();
+    const choices = new Map<string, Choice>();
+    const rejected: { index: number; reason: RejectReason }[] = [];
+    let deleted = false;
+    let saved = 0;
+    this.ctx.storage.transactionSync(() => {
+      msg.ops.forEach((op, index) => {
+        if (!isOp(op)) return rejected.push({ index, reason: "invalid" });
+        // Corrects for a device whose clock is wrong, and never accepts a time in the future.
+        const at = Math.min(now, Math.round(op.at + (now - msg.now)));
+        const outcome = this.applyOp(op, at, memberId, state);
+        if (typeof outcome === "string") return rejected.push({ index, reason: outcome });
+        if (!outcome) return;
+        saved++;
+        if (outcome.k === "choice") {
+          choices.set(op.id, withoutStamps(outcome.row));
+          return;
+        }
+        deleted ||= outcome.row.deleted;
+        if (outcome.k === "list") lists.set(op.id, withoutStamps(outcome.row));
+        else items.set(op.id, withoutStamps(outcome.row));
+      });
+      if (saved > 0) {
+        state.changes[memberId] = used + msg.ops.length;
+        state.active[memberId] = now;
+        this.state = state;
+      }
+    });
+
+    if (deleted && (await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(now + DELETED_LIFETIME);
+    }
+    if (saved > 0) {
+      this.broadcast({
+        t: "changes",
+        seq: state.seq,
+        lists: [...lists.values()],
+        items: [...items.values()],
+        choices: [...choices.values()],
+      });
+    }
+    this.send(ws, { t: "ack", id: msg.id, ...(rejected.length > 0 && { rejected }) });
+  }
+
+  override async webSocketClose(ws: WebSocket): Promise<void> {
+    this.recent.delete(ws);
+  }
+
+  /** Permanently removes what was deleted long enough ago. */
+  override async alarm(): Promise<void> {
+    if (!this.exists()) return;
+    const cutoff = Date.now() - DELETED_LIFETIME;
+    const old = "deleted = 1 AND json_extract(stamps, '$.deleted') <= ?";
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(`DELETE FROM items WHERE ${old}`, cutoff);
+      this.sql.exec(
+        `DELETE FROM items WHERE list_id IN (SELECT id FROM lists WHERE ${old})`,
+        cutoff,
+      );
+      this.sql.exec(`DELETE FROM lists WHERE ${old}`, cutoff);
+      const count = (table: string) =>
+        this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n;
+      const state = this.state;
+      state.rows = count("lists") + count("items") + count("choices");
+      state.purgedSeq = state.seq;
+      this.state = state;
+    });
+    const next = this.sql
+      .exec<{ at: number | null }>(
+        `SELECT MIN(json_extract(stamps, '$.deleted')) AS at FROM (
+           SELECT stamps FROM lists WHERE deleted = 1
+           UNION ALL SELECT stamps FROM items WHERE deleted = 1
+         )`,
+      )
+      .one().at;
+    if (next !== null) {
+      // At most once a day, so that steady use doesn't mean an alarm for every deleted item.
+      const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
+      await this.ctx.storage.setAlarm(Math.max(next + DELETED_LIFETIME, tomorrow));
+    }
+  }
+
+  // ---- Helpers ----
+
+  /** Saves one change and updates `state` to match. Returns null when it changes nothing. */
+  private applyOp(
+    op: Op,
+    at: number,
+    memberId: string,
+    state: State,
+  ): Saved | RejectReason | null {
+    if (op.k === "choice") {
+      const [found] = this.sql.exec<ChoiceRow>("SELECT * FROM choices WHERE id = ?", op.id);
+      const row = mergeChoice(found && toChoice(found), op, at);
+      if (!row) return null;
+      if (!found && ++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
+      this.sql.exec(
+        "INSERT OR REPLACE INTO choices (id, category, stamps, seq) VALUES (?, ?, ?, ?)",
+        row.id,
+        row.category,
+        JSON.stringify(row.stamps),
+        ++state.seq,
+      );
+      return { k: "choice", row };
+    }
+
+    if (op.k === "list") {
+      const [found] = this.sql.exec<ListRow>("SELECT * FROM lists WHERE id = ?", op.id);
+      const row = mergeList(found && toList(found), op, at);
+      if (!row) return null;
+      if (!found && ++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
+      this.sql.exec(
+        `INSERT OR REPLACE INTO lists (id, name, shopping, pos, deleted, stamps, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        row.id,
+        row.name,
+        row.shopping ? 1 : 0,
+        row.pos,
+        row.deleted ? 1 : 0,
+        JSON.stringify(row.stamps),
+        ++state.seq,
+      );
+      return { k: "list", row };
+    }
+
+    const [found] = this.sql.exec<ItemRow>("SELECT * FROM items WHERE id = ?", op.id);
+    const row = mergeItem(found && toItem(found), op, at, memberId);
+    if (!row) return null;
+    if (!found) {
+      if (this.sql.exec("SELECT 1 FROM lists WHERE id = ?", row.listId).toArray().length === 0) {
+        return "invalid";
+      }
+      if (++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
+    }
+    this.sql.exec(
+      `INSERT OR REPLACE INTO items
+         (id, list_id, text, quantity, unit, note, category, category_source, done, pos, deleted,
+          by_member, stamps, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id,
+      row.listId,
+      row.text,
+      row.quantity,
+      row.unit,
+      row.note,
+      row.category,
+      row.categorySource,
+      row.done ? 1 : 0,
+      row.pos,
+      row.deleted ? 1 : 0,
+      row.by,
+      JSON.stringify(row.stamps),
+      ++state.seq,
+    );
+    return { k: "item", row };
+  }
+
+  private hello(memberId: string, since: number): ServerMessage {
+    const { seq, purgedSeq } = this.state;
+    const base = {
+      t: "hello" as const,
+      you: memberId,
+      seq,
+      group: this.groupInfo(),
+      pace: servicePace(this.env.PACE),
+    };
+    // Most visits find nothing new, and then no list data needs to be read at all.
+    if (since === seq) {
+      return { ...base, full: false, lists: [], items: [], choices: [] };
+    }
+
+    const full = !(since >= purgedSeq && since < seq);
+    const where = full ? "deleted = 0" : "seq > ?";
+    const args = full ? [] : [since];
+    const lists = this.sql.exec<ListRow>(`SELECT * FROM lists WHERE ${where}`, ...args).toArray();
+    const items = this.sql.exec<ItemRow>(`SELECT * FROM items WHERE ${where}`, ...args).toArray();
+    const choices = this.sql
+      .exec<ChoiceRow>(`SELECT * FROM choices WHERE ${full ? "1" : "seq > ?"}`, ...args)
+      .toArray();
+    return {
+      ...base,
+      full,
+      lists: lists.map((r) => withoutStamps(toList(r))),
+      items: items.map((r) => withoutStamps(toItem(r))),
+      choices: choices.map((r) => withoutStamps(toChoice(r))),
+    };
+  }
+
+  private async addMember(name: string, role: Role): Promise<{ memberId: string; token: string }> {
+    const memberId = randomToken(9);
+    const secret = randomToken(24);
+    this.sql.exec(
+      "INSERT INTO members (id, name, role, token, joined) VALUES (?, ?, ?, ?, ?)",
+      memberId,
+      name,
+      role,
+      await sha256(secret),
+      Date.now(),
+    );
+    const state = this.state;
+    state.active[memberId] = Date.now();
+    this.state = state;
+    return { memberId, token: `${memberId}.${secret}` };
+  }
+
+  private async authenticate(token: string): Promise<MemberRow | null> {
+    const [id, secret] = token.split(".");
+    if (!id || !secret || !this.exists()) return null;
+    const hash = await sha256(secret);
+    // Read after waiting, so that someone removed in the meantime is not let through.
+    const member = this.exists() ? this.member(id) : undefined;
+    return member && member.token === hash ? member : null;
+  }
+
+  private async inviteWorks(secret: string): Promise<boolean> {
+    if (!this.exists()) return false;
+    const matches = await sameSecret(secret, this.settings.invite?.secret ?? "");
+    const invite = this.exists() ? this.settings.invite : null;
+    return matches && invite !== null && invite.expires > Date.now();
+  }
+
+  private exists(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray()
+        .length > 0
+    );
+  }
+
+  private member(id: string): MemberRow | undefined {
+    return this.sql.exec<MemberRow>("SELECT * FROM members WHERE id = ?", id).toArray()[0];
+  }
+
+  private members(): MemberRow[] {
+    return this.sql.exec<MemberRow>("SELECT * FROM members ORDER BY joined, id").toArray();
+  }
+
+  private groupInfo(): GroupInfo {
+    const { name, membersCanInvite } = this.settings;
+    const members = this.members().map(({ id, name, role }) => ({ id, name, role }));
+    return { name, membersCanInvite, members };
+  }
+
+  private get settings(): Settings {
+    return this.readMeta("settings");
+  }
+
+  private set settings(value: Settings) {
+    this.writeMeta("settings", value);
+  }
+
+  private get state(): State {
+    return this.readMeta("state");
+  }
+
+  private set state(value: State) {
+    this.writeMeta("state", value);
+  }
+
+  private readMeta<T>(key: string): T {
+    return JSON.parse(
+      this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key).one().value,
+    );
+  }
+
+  private writeMeta(key: string, value: unknown): void {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+      key,
+      JSON.stringify(value),
+    );
+  }
+
+  private broadcastGroup(): void {
+    this.broadcast({ t: "group", group: this.groupInfo() });
+  }
+
+  private broadcast(message: ServerMessage): void {
+    for (const ws of this.ctx.getWebSockets()) this.send(ws, message);
+  }
+
+  private send(ws: WebSocket, message: ServerMessage): void {
+    try {
+      ws.send(JSON.stringify(message));
+    } catch {
+      // Already closing. The device catches up when it reconnects.
+    }
+  }
+}

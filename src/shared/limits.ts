@@ -1,0 +1,33 @@
+/** Limits the server enforces. The app reads them too, so it can stop people before they hit one. */
+export const LIMITS = {
+  itemText: 250,
+  itemNote: 1000,
+  itemUnit: 20,
+  minQuantity: 0.01,
+  maxQuantity: 9999,
+  listName: 100,
+  groupName: 60,
+  memberName: 40,
+  /**
+   * Records stored in one group: items, lists and remembered categories, including deleted ones that
+   * are still kept for syncing.
+   */
+  rowsPerGroup: 1000,
+  membersPerGroup: 50,
+  changesPerMemberPerDay: 200,
+  opsPerPush: 50,
+  /** Characters in one message to the server. */
+  messageLength: 128 * 1024,
+  messagesPerTenSeconds: 60,
+  connectionsPerMember: 10,
+} as const;
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export const INVITE_LIFETIME = 7 * DAY;
+/** How long a deleted item is kept so that devices that were offline learn about the deletion. */
+export const DELETED_LIFETIME = 30 * DAY;
+/** An owner or member who hasn't used the group for this long no longer counts as active. */
+export const INACTIVE_AFTER = 60 * DAY;
+/** After a pause ends, devices come back at random times within this window. */
+export const RESUME_SPREAD = 30 * 60 * 1000;
