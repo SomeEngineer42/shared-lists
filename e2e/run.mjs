@@ -1,5 +1,6 @@
 // Runs the built app on a local copy of the service and uses it as two people would.
-// Set CHROME to the path of a Chrome or Chromium if it isn't in the usual place.
+// Set CHROME to the path of a Chrome or Chromium if it isn't in the usual place, and SITE to test a
+// published copy instead. The test deletes the group it makes.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -8,18 +9,18 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 
 const PORT = 8799;
-const URL = `http://localhost:${PORT}`;
+const URL = process.env.SITE ?? `http://localhost:${PORT}`;
 const SHOTS = "e2e/shots";
 mkdirSync(SHOTS, { recursive: true });
 
 const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
-const server = spawn(
+const server = process.env.SITE ? null : spawn(
   "npx",
   ["wrangler", "dev", "--port", PORT, "--persist-to", data, "--show-interactive-dev-session=false"],
   { stdio: ["ignore", "pipe", "pipe"], detached: true },
 );
 let log = "";
-for (const stream of [server.stdout, server.stderr]) stream.on("data", (d) => (log += d));
+for (const stream of server ? [server.stdout, server.stderr] : []) stream.on("data", (d) => (log += d));
 
 const step = async (name, action) => {
   await action();
@@ -36,10 +37,12 @@ async function ready() {
 
 let browser;
 try {
-  await ready();
-  browser = await chromium.launch(
-    process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" },
-  );
+  if (server) await ready();
+  const proxy = process.env.SITE && process.env.HTTPS_PROXY;
+  browser = await chromium.launch({
+    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" }),
+    ...(proxy && { proxy: { server: proxy } }),
+  });
   const person = async (options = {}) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 760 }, ...options });
     const page = await context.newPage();
@@ -88,6 +91,7 @@ try {
       await add(ana.page, text);
     }
     await item(ben.page, "pasta").getByText("2 lb").waitFor();
+    await item(ben.page, "Birthday present").waitFor();
     const headings = await ben.page.locator(".category h2").allTextContents();
     assert.deepEqual(headings, [
       "Fruit and vegetables",
@@ -178,6 +182,12 @@ try {
     await late.page.getByText("expired or was cancelled").waitFor();
   });
 
+  await step("The last person can delete the group", async () => {
+    await ana.page.getByRole("button", { name: "Delete this group" }).click();
+    await ana.page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await ana.page.getByRole("button", { name: "Start my lists" }).waitFor();
+  });
+
   // Being offline and opening a dead invite are part of the test, and Chrome logs both.
   const unexpected = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|status of 410/.test(p));
   assert.deepEqual(unexpected, []);
@@ -188,6 +198,6 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close();
-  process.kill(-server.pid);
+  if (server) process.kill(-server.pid);
   rmSync(data, { recursive: true, force: true });
 }
