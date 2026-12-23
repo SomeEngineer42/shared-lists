@@ -168,6 +168,33 @@ describe("an item sent as it was typed", () => {
     });
   });
 
+  it("brings back an item of that name that is checked off", async () => {
+    const { device, list, send } = await setUp();
+    await send({ listId: list, text: "Thyme", quantity: 2, unit: "jars", note: "Dried", done: true });
+    const add = (typed: string, more: Partial<ItemOp> = {}) =>
+      device.push({ k: "item", id: id("item"), at: Date.now(), listId: list, typed, pos: 9, ...more });
+    const back = { text: "Thyme", quantity: 3, unit: "", note: "Dried", done: false, pos: 9 };
+
+    await add("3 thyme", { note: "", done: false });
+    expect(await send({})).toMatchObject(back);
+    // It isn't checked off any more, so this one is new.
+    await add("Thyme");
+    const { items } = await (await Device.connect(device.who)).next("hello");
+    expect(items).toHaveLength(2);
+    expect(items).toContainEqual(expect.objectContaining(back));
+  });
+
+  it("tells everyone about the item that came back", async () => {
+    const { device, list, send } = await setUp(false);
+    const old = await send({ listId: list, text: "Call Mom", done: true });
+    const other = await Device.connect(device.who, 999);
+    await other.next("hello");
+    const typed = { k: "item", id: id("item"), at: Date.now(), listId: list, typed: "call mom" };
+    await device.push(typed as ItemOp);
+    const { items } = await other.next("changes");
+    expect(items).toEqual([{ ...old, done: false }]);
+  });
+
   it("can't also say what the text is", async () => {
     const { device, list } = await setUp();
     const both = { ...itemOp(id("item"), list), typed: "Milk" } as ItemOp;

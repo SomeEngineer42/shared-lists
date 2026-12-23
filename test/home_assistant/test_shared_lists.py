@@ -138,6 +138,18 @@ async def test_changes_from_home_assistant(hass: HomeAssistant, ana: Any) -> Non
     assert await ana.items() == {}
 
 
+async def test_adding_what_is_checked_off(hass: HomeAssistant, ana: Any) -> None:
+    """It comes back on the list instead of being added again."""
+    await connect(hass, ana)
+    await act(hass, "add_item", item="Thyme", description="Dried")
+    await act(hass, "update_item", item="Thyme", status="completed")
+    assert state(hass) == "0"
+    await act(hass, "add_item", item="thyme")
+    (item,) = await shown(hass)
+    assert (item["summary"], item["status"]) == ("Thyme", "needs_action")
+    assert item["description"] == "Dried"
+
+
 async def test_many_at_once(hass: HomeAssistant, ana: Any) -> None:
     """Changes made while others are on their way are sent together, and none is lost."""
     await connect(hass, ana)

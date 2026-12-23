@@ -37,7 +37,7 @@ import {
   type Shop,
   type Takeover,
 } from "../shared/protocol";
-import { readRetyped } from "../shared/typed";
+import { findDone, readRetyped } from "../shared/typed";
 import { isOp, parseMessage } from "../shared/validate";
 import { copyFor } from "./copies";
 import { randomToken, sameSecret, sha256 } from "./crypto";
@@ -622,7 +622,10 @@ export class Group extends DurableObject<Env> {
         if (!outcome) return;
         saved++;
         deleted ||= "deleted" in outcome.row && outcome.row.deleted;
-        (changed[outcome.k] as Map<string, unknown>).set(op.id, withoutStamps<object>(outcome.row));
+        (changed[outcome.k] as Map<string, unknown>).set(
+          outcome.row.id,
+          withoutStamps<object>(outcome.row),
+        );
       });
       if (saved > 0) {
         state.changes[memberId] = used + msg.ops.length;
@@ -779,8 +782,24 @@ export class Group extends DurableObject<Env> {
       return { k: "list", row };
     }
 
-    const [found] = this.sql.exec<ItemRow>("SELECT * FROM items WHERE id = ?", op.id);
-    const row = mergeItem(found && toItem(found), this.readItem(op, found), at, memberId);
+    let [found] = this.sql.exec<ItemRow>("SELECT * FROM items WHERE id = ?", op.id);
+    let change = this.readItem(op, found);
+    if (!found && op.typed !== undefined && !op.done) {
+      const done = this.sql
+        .exec<ItemRow>(
+          "SELECT * FROM items WHERE list_id = ? AND done = 1 AND deleted = 0",
+          op.listId ?? "",
+        )
+        .toArray()
+        .map((row) => ({ ...toItem(row), row }));
+      found = findDone(done, change.text ?? "")?.row;
+      if (found) {
+        // It comes back under its own id, with the new amount. Its name and note stay.
+        const { text: _, note, ...rest } = change;
+        change = { ...rest, id: found.id, done: false, ...(note && { note }) };
+      }
+    }
+    const row = mergeItem(found && toItem(found), change, at, memberId);
     if (!row) return null;
     if (!found) {
       if (this.sql.exec("SELECT 1 FROM lists WHERE id = ?", row.listId).toArray().length === 0) {

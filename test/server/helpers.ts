@@ -66,7 +66,10 @@ export class Device {
   private waiting: (() => void)[] = [];
   private pushes = 0;
 
-  private constructor(private readonly ws: WebSocket) {
+  private constructor(
+    private readonly ws: WebSocket,
+    readonly who: Credentials,
+  ) {
     ws.addEventListener("message", (event) => {
       this.inbox.push(JSON.parse(event.data as string));
       this.notify();
@@ -88,7 +91,7 @@ export class Device {
         },
       },
     );
-    return new Device(response.webSocket!);
+    return new Device(response.webSocket!, who);
   }
 
   /** The next message of a kind, skipping others. */
