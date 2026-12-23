@@ -18,6 +18,8 @@ export const LIMITS = {
   sessionsPerAccount: 50,
   email: 254,
   changesPerMemberPerDay: 200,
+  /** Each one can write as many rows as a full group. Beyond this, removed people get no copy. */
+  copiesPerGroupPerDay: 10,
   opsPerPush: 50,
   /** Characters in one message to the server. */
   messageLength: 128 * 1024,
@@ -32,6 +34,8 @@ export const INVITE_LIFETIME = 7 * DAY;
 export const DELETED_LIFETIME = 30 * DAY;
 /** An owner or member who hasn't used the group for this long no longer counts as active. */
 export const INACTIVE_AFTER = 60 * DAY;
+/** How long owners can decline when a member asks to take over. */
+export const TAKEOVER_NOTICE = 14 * DAY;
 /** Someone who doesn't open the app for this long has to sign in again. Browsers allow 400 days. */
 export const SESSION_LIFETIME = 365 * DAY;
 /** A session is renewed at most this often, because each renewal is a written row. */

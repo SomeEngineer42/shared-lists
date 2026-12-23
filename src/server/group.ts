@@ -5,6 +5,7 @@ import {
   INACTIVE_AFTER,
   INVITE_LIFETIME,
   LIMITS,
+  TAKEOVER_NOTICE,
 } from "../shared/limits";
 import { mergeChoice, mergeItem, mergeList, type Stamped } from "../shared/merge";
 import {
@@ -18,12 +19,15 @@ import {
   type Invite,
   type Item,
   type List,
+  type MemberData,
   type Op,
   type RejectReason,
   type Role,
   type ServerMessage,
+  type Takeover,
 } from "../shared/protocol";
 import { isOp, parseMessage } from "../shared/validate";
+import { copyFor } from "./copies";
 import { randomToken, sameSecret, sha256 } from "./crypto";
 import type { Env } from "./env";
 import { holdUntilReset, servicePace } from "./pace";
@@ -37,6 +41,8 @@ interface Settings {
   name: string;
   membersCanInvite: boolean;
   invite: Invite | null;
+  copyOf?: string;
+  takeover?: Takeover;
 }
 
 /**
@@ -53,6 +59,8 @@ interface State {
   changes: Record<string, number>;
   /** When each member last opened the app or changed something, by member id. */
   active: Record<string, number>;
+  /** How many copies for removed people were made on a UTC day. */
+  copies?: { day: string; count: number };
 }
 
 type MemberRow = { id: string; name: string; role: Role; token: string; joined: number };
@@ -81,6 +89,16 @@ type ItemRow = {
 };
 
 type ChoiceRow = { id: string; category: CategoryId; stamps: string };
+
+/** What a removed person takes with them. */
+interface GroupCopy {
+  from: string;
+  name: string;
+  member: MemberRow;
+  lists: ListRow[];
+  items: ItemRow[];
+  choices: ChoiceRow[];
+}
 
 type Saved =
   | { k: "list"; row: Stamped<List> }
@@ -139,6 +157,50 @@ export class Group extends DurableObject<Env> {
   // ---- Requests from the worker ----
 
   async create(name: string, memberName: string): Promise<{ memberId: string; token: string }> {
+    this.createTables();
+    this.settings = { name, membersCanInvite: false, invite: null };
+    this.state = { seq: 0, purgedSeq: 0, rows: 0, day: "", changes: {}, active: {} };
+    return this.addMember(memberName, "owner");
+  }
+
+  /** Starts this group as someone's private copy of a group they were removed from. */
+  async createCopy({ from, name, member, lists, items, choices }: GroupCopy): Promise<void> {
+    if (this.exists()) return;
+    this.ctx.storage.transactionSync(() => {
+      this.createTables();
+      const suffix = " (copy)";
+      const copyName = name.slice(0, LIMITS.groupName - suffix.length).trim() + suffix;
+      this.settings = { name: copyName, membersCanInvite: false, invite: null, copyOf: from };
+      // It stays at 0 until the first change, which is how the app knows that a copy is unused.
+      const seq = 0;
+      this.state = {
+        seq,
+        purgedSeq: 0,
+        rows: lists.length + items.length + choices.length,
+        day: "",
+        changes: {},
+        active: { [member.id]: Date.now() },
+      };
+      this.insert("members", { ...member, role: "owner", joined: Date.now() });
+      for (const row of lists) this.insert("lists", { ...row, seq });
+      for (const row of items) this.insert("items", { ...row, seq });
+      for (const row of choices) this.insert("choices", { ...row, seq });
+    });
+  }
+
+  async isMember(token: string): Promise<boolean> {
+    return (await this.authenticate(token)) !== null;
+  }
+
+  private insert(table: string, row: Record<string, string | number | null>): void {
+    const columns = Object.keys(row);
+    this.sql.exec(
+      `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      ...Object.values(row),
+    );
+  }
+
+  private createTables(): void {
     // WITHOUT ROWID keeps each write to one row; a separate primary key index would double it.
     this.sql.exec(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -160,9 +222,6 @@ export class Group extends DurableObject<Env> {
         id TEXT PRIMARY KEY, category TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
       ) WITHOUT ROWID;
     `);
-    this.settings = { name, membersCanInvite: false, invite: null };
-    this.state = { seq: 0, purgedSeq: 0, rows: 0, day: "", changes: {}, active: {} };
-    return this.addMember(memberName, "owner");
   }
 
   async preview(secret: string): Promise<Result<{ name: string; members: number }>> {
@@ -220,16 +279,55 @@ export class Group extends DurableObject<Env> {
     return ok(null);
   }
 
+  async exportMe(token: string): Promise<Result<MemberData>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    const { active, changes, day } = this.state;
+    return ok({
+      joined: me.joined,
+      lastActive: active[me.id] ?? null,
+      changesToday: day === utcDay(Date.now()) ? (changes[me.id] ?? 0) : 0,
+    });
+  }
+
   async promote(token: string, memberId: string): Promise<Result<null>> {
     const me = await this.authenticate(token);
     if (me?.role !== "owner") return fail("forbidden");
     if (!this.member(memberId)) return fail("not-found");
     this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", memberId);
+    this.settleTakeover();
     this.broadcastGroup();
     return ok(null);
   }
 
-  /** Leaves the group, or removes someone else from it. */
+  /** Asks to become an owner too. Works only while every owner is away. */
+  async askToTakeOver(token: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (me?.role !== "member") return fail("forbidden");
+    if (!this.ownersAway()) return fail("owner-active");
+    const settings = this.settings;
+    // One request at a time. Everyone sees the one that is already there.
+    if (settings.takeover) return ok(null);
+    this.settings = { ...settings, takeover: { by: me.id, at: Date.now() + TAKEOVER_NOTICE } };
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  /** An owner declines a request to take over, or the member who asked withdraws it. */
+  async stopTakeover(token: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    const { takeover, ...settings } = this.settings;
+    if (me.role !== "owner" && takeover?.by !== me.id) return fail("forbidden");
+    this.settings = settings;
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  /**
+   * Leaves the group, or removes someone else from it. Someone who is removed gets a private copy of
+   * the lists. Someone who leaves chose to, and doesn't.
+   */
   async removeMember(token: string, memberId: string): Promise<Result<null>> {
     const me = await this.authenticate(token);
     if (!me) return fail("forbidden");
@@ -238,6 +336,19 @@ export class Group extends DurableObject<Env> {
     // Owners can't remove each other, so nobody can be pushed out of a list they own.
     if (target.id !== me.id && (me.role !== "owner" || target.role === "owner")) {
       return fail("forbidden");
+    }
+    if (target.id !== me.id) {
+      try {
+        await this.copyListsFor(target);
+      } catch (error) {
+        // Removing someone has to work even when the copy doesn't.
+        console.error("Copying lists for a removed member failed:", error);
+      }
+      // Things may have changed while the copy was made.
+      if (!this.exists() || this.member(me.id)?.role !== "owner") return fail("forbidden");
+      const now = this.member(target.id);
+      if (!now) return ok(null);
+      if (now.role === "owner") return fail("forbidden");
     }
 
     const remaining = this.members().filter((m) => m.id !== target.id);
@@ -258,11 +369,37 @@ export class Group extends DurableObject<Env> {
         this.state = state;
         // They may have seen the current link, which would let them straight back in.
         this.settings = { ...this.settings, invite: null };
+        this.settleTakeover();
       });
     }
     for (const ws of this.ctx.getWebSockets(target.id)) ws.close(CLOSE.removed, "removed");
     if (remaining.length > 0) this.broadcastGroup();
     return ok(null);
+  }
+
+  private async copyListsFor(member: MemberRow): Promise<void> {
+    const lists = this.sql.exec<ListRow>("SELECT * FROM lists WHERE deleted = 0").toArray();
+    if (lists.length === 0) return;
+    const state = this.state;
+    const day = utcDay(Date.now());
+    const count = state.copies?.day === day ? state.copies.count : 0;
+    if (count >= LIMITS.copiesPerGroupPerDay) return;
+    this.state = { ...state, copies: { day, count: count + 1 } };
+
+    const from = this.ctx.id.toString();
+    await copyFor(this.env, from, member.id).createCopy({
+      from,
+      name: this.settings.name,
+      member,
+      lists,
+      items: this.sql
+        .exec<ItemRow>(
+          `SELECT * FROM items
+           WHERE deleted = 0 AND list_id IN (SELECT id FROM lists WHERE deleted = 0)`,
+        )
+        .toArray(),
+      choices: this.sql.exec<ChoiceRow>("SELECT * FROM choices").toArray(),
+    });
   }
 
   /**
@@ -291,6 +428,11 @@ export class Group extends DurableObject<Env> {
       delete state.active[extra.id];
       delete state.changes[extra.id];
       this.state = state;
+      const { takeover } = this.settings;
+      if (takeover?.by === extra.id) {
+        this.settings = { ...this.settings, takeover: { ...takeover, by: keep.id } };
+      }
+      this.settleTakeover();
     });
     // Not "removed", which would make the device delete its lists. It reconnects as the kept member.
     for (const ws of this.ctx.getWebSockets(extra.id)) ws.close(1012, "merged");
@@ -578,8 +720,9 @@ export class Group extends DurableObject<Env> {
     if (!id || !secret || !this.exists()) return null;
     const hash = await sha256(secret);
     // Read after waiting, so that someone removed in the meantime is not let through.
-    const member = this.exists() ? this.member(id) : undefined;
-    return member && member.token === hash ? member : null;
+    if (!this.exists() || this.member(id)?.token !== hash) return null;
+    this.settleTakeover();
+    return this.member(id) ?? null;
   }
 
   private async inviteWorks(secret: string): Promise<boolean> {
@@ -604,10 +747,37 @@ export class Group extends DurableObject<Env> {
     return this.sql.exec<MemberRow>("SELECT * FROM members ORDER BY joined, id").toArray();
   }
 
+  private ownersAway(): boolean {
+    const { active } = this.state;
+    const cutoff = Date.now() - INACTIVE_AFTER;
+    return this.members().every((m) => m.role !== "owner" || (active[m.id] ?? m.joined) <= cutoff);
+  }
+
+  /**
+   * Finishes a request to take over that nobody declined in time, and drops one whose member left
+   * or is an owner by now. Runs when someone uses the group, so waiting needs no alarm.
+   */
+  private settleTakeover(): void {
+    const { takeover, ...settings } = this.settings;
+    if (!takeover) return;
+    const waiting = this.member(takeover.by)?.role === "member";
+    if (waiting && takeover.at > Date.now()) return;
+    if (waiting) this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", takeover.by);
+    this.settings = settings;
+    this.broadcastGroup();
+  }
+
   private groupInfo(): GroupInfo {
-    const { name, membersCanInvite } = this.settings;
+    const { name, membersCanInvite, copyOf, takeover } = this.settings;
     const members = this.members().map(({ id, name, role }) => ({ id, name, role }));
-    return { name, membersCanInvite, members };
+    return {
+      name,
+      membersCanInvite,
+      members,
+      ...(copyOf && { copyOf }),
+      ...(this.ownersAway() && { ownersAway: true }),
+      ...(takeover && { takeover }),
+    };
   }
 
   private get settings(): Settings {

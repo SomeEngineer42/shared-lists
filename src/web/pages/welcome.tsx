@@ -6,7 +6,8 @@ import { storage } from "../storage";
 import { store, useStore } from "../store";
 
 /** Creates a group. Also used by the home page to add another one. */
-export function NewGroupForm({ starterLists = false }: { starterLists?: boolean }) {
+export function NewGroupForm(props: { starterLists?: boolean; onDone?: () => void }) {
+  const { starterLists = false, onDone } = props;
   const [name, setName] = useState(storage.myName());
   const [groupName, setGroupName] = useState(starterLists ? "Home" : "");
   const { busy, error, run } = useRequest();
@@ -18,6 +19,7 @@ export function NewGroupForm({ starterLists = false }: { starterLists?: boolean 
         void run(async () => {
           await store.startGroup(groupName.trim(), name.trim(), starterLists);
           go(links.home);
+          onDone?.();
         });
       }}
     >

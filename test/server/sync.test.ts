@@ -59,7 +59,7 @@ describe("syncing", () => {
   it("keeps changes to different fields of one item", async () => {
     const { a, b, ana, list } = await pair();
     const milk = id("item");
-    await a.push(itemOp(milk, list));
+    await a.push({ ...itemOp(milk, list), at: Date.now() - 10_000 });
     const at = Date.now();
     // Ben renamed it first but was offline, so his change arrives last.
     await a.push({ k: "item", id: milk, at, done: true });

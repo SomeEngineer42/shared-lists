@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/server/env";
 import { LIMITS, SESSION_LIFETIME, SESSION_REFRESH } from "../../src/shared/limits";
 import type { AccountAnswer, Credentials } from "../../src/shared/protocol";
-import { call, createGroup, Device, inside, join, worker } from "./helpers";
+import { call, createGroup, Device, id, inside, itemOp, join, listOp, worker } from "./helpers";
 
 const SITE = "https://lists.test";
 const { ACCOUNTS } = env as unknown as Env;
@@ -203,6 +203,20 @@ describe("groups in an account", () => {
     expect((await sync(cookie, { add: [back] })).account!.groups).toEqual([back]);
   });
 
+  it("keeps the copy of someone who was removed and joined again", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana);
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    const { cookie } = await google("back");
+    await sync(cookie, { add: [ben] });
+    await call("DELETE", `/${ana.groupId}/members/${ben.memberId}`, { token: ana.token });
+    const copy = (await call("GET", `/${ben.groupId}/copy`, { token: ben.token })).body;
+    const back = await join(ana);
+    const { groups } = (await sync(cookie, { add: [back] })).account!;
+    expect(groups).toHaveLength(2);
+    expect(groups).toEqual(expect.arrayContaining([back, copy]));
+  });
+
   it("handles two devices adding the same group at once", async () => {
     const ana = await createGroup();
     const [b, c] = [await join(ana, "B"), await join(ana, "C")];
@@ -234,5 +248,123 @@ describe("groups in an account", () => {
     });
     const { account } = await sync(cookie, { add: [await createGroup()] });
     expect(account!.groups).toHaveLength(LIMITS.groupsPerAccount);
+  });
+});
+
+describe("exporting an account", () => {
+  it("gives what the account holds, to the signed-in person only", async () => {
+    const { cookie } = await google("export");
+    const get = async (cookie: string, headers = {}) => {
+      const response = await worker.fetch(`${SITE}/api/account/export`, {
+        headers: { Cookie: cookie, ...headers },
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const now = expect.closeTo(Date.now(), -5);
+    expect((await get(cookie)).body).toEqual({
+      name: "Zoë",
+      email: "zoe@example.com",
+      created: now,
+      sessions: [now],
+    });
+    expect((await get(`${cookie}x`)).body).toBeNull();
+    expect((await get("")).body).toBeNull();
+    expect((await get(cookie, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+  });
+});
+
+describe("deleting an account", () => {
+  const remove = async (cookie: string, headers = {}) => {
+    const response = await worker.fetch(`${SITE}/api/account`, {
+      method: "DELETE",
+      headers: { Cookie: cookie, ...headers },
+    });
+    return { status: response.status, setCookie: response.headers.get("Set-Cookie") };
+  };
+  const tables = async (sub: string) => {
+    let count = -1;
+    await inAccount(sub, (sql) => {
+      count = sql.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray().length;
+    });
+    return count;
+  };
+
+  it("deletes lists nobody else uses, and leaves shared ones to the others", async () => {
+    const alone = await createGroup("Alone");
+    const shared = await createGroup("Shared");
+    const ben = await join(shared);
+    const device = await Device.connect(shared);
+    const list = id("list");
+    await device.push(listOp(list), itemOp(id("item"), list));
+    const { cookie } = await google("delete");
+    await sync(cookie, { add: [alone, shared] });
+
+    const result = await remove(cookie);
+    expect(result.status).toBe(200);
+    expect(result.setCookie).toContain("Max-Age=0");
+    expect(await tables("delete")).toBe(0);
+    expect(await (await Device.connect(alone)).closeCode()).toBe(4404);
+    expect(await device.closeCode()).toBe(4403);
+    const { group, items } = await (await Device.connect(ben)).next("hello");
+    expect(group.members).toEqual([{ id: ben.memberId, name: "Ben", role: "owner" }]);
+    expect(items).toMatchObject([{ text: "Milk" }]);
+  });
+
+  it("tells the person's other devices, and a new sign-in starts afresh", async () => {
+    const [phone, laptop] = [await google("devices"), await google("devices")];
+    await sync(phone.cookie, { add: [await createGroup()] });
+    await remove(phone.cookie);
+    const answer = await sync(laptop.cookie);
+    expect(answer).toMatchObject({ account: null, deleted: true });
+    expect(answer.setCookie).toContain("Max-Age=0");
+    const again = await google("devices");
+    expect(again.location).toBe("/?signin=new");
+    expect((await sync(again.cookie)).account!.groups).toEqual([]);
+    // The account exists again, so the old session is just not valid.
+    expect(await sync(laptop.cookie)).not.toHaveProperty("deleted");
+  });
+
+  it("deletes the copy of a group they were removed from, which no device has opened", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana);
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    const { cookie } = await google("copy");
+    await sync(cookie, { add: [ben] });
+    await call("DELETE", `/${ana.groupId}/members/${ben.memberId}`, { token: ana.token });
+    const copy = (await call("GET", `/${ben.groupId}/copy`, { token: ben.token })).body;
+    expect((await remove(cookie)).status).toBe(200);
+    expect(await (await Device.connect(copy)).closeCode()).toBe(4404);
+  });
+
+  it("needs the person themselves", async () => {
+    const { cookie } = await google("careful");
+    expect((await remove(cookie, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await remove(`${cookie}x`)).status).toBe(401);
+    expect((await remove("")).status).toBe(401);
+    expect((await sync(cookie)).account).not.toBeNull();
+  });
+
+  it("goes on when they were already removed from a group", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana);
+    const { cookie } = await google("removed");
+    await sync(cookie, { add: [ben] });
+    await call("DELETE", `/${ana.groupId}/members/${ben.memberId}`, { token: ana.token });
+    expect((await remove(cookie)).status).toBe(200);
+    expect(await members(ana)).toHaveLength(1);
+  });
+
+  it("keeps the account when a group can't be reached, so trying again finishes it", async () => {
+    const groups = [await createGroup(), await createGroup()].sort((a, b) =>
+      a.groupId < b.groupId ? -1 : 1,
+    );
+    const { cookie } = await google("retry");
+    await sync(cookie, { add: groups });
+    await inside(groups[1]!, (_, sql) => sql.exec("ALTER TABLE members RENAME TO broken"));
+    await expect(remove(cookie)).rejects.toThrow("no such table");
+    expect((await sync(cookie)).account!.groups).toEqual([groups[1]]);
+    await inside(groups[1]!, (_, sql) => sql.exec("ALTER TABLE broken RENAME TO members"));
+    expect((await remove(cookie)).status).toBe(200);
+    expect(await tables("retry")).toBe(0);
   });
 });

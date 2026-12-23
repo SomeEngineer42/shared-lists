@@ -11,11 +11,12 @@ What works today, on the web:
   for that item name.
 - Sign in with Google to see the same lists on every device, or start without an account and sign in
   later. Lists already on the device are kept.
+- Download everything the app holds about you, or delete your account, with or without signing in
+- Someone removed from a group keeps a private copy of its lists
 - Owners and members: only owners invite unless they allow members to, and only owners remove people
 
-Not built yet: Sign in with Apple, data export and account deletion, the Android and iPhone apps,
-taking over a group whose owner has disappeared, and Home Assistant. Without an account, clearing the
-browser's data loses access to the lists on that device.
+Not built yet: Sign in with Apple, the Android and iPhone apps, and Home Assistant.
+Without an account, clearing the browser's data loses access to the lists on that device.
 
 ## Run it
 
@@ -53,6 +54,9 @@ secrets in `.dev.vars`.
 
 ## How it works
 
+[docs/sharing-rules.md](docs/sharing-rules.md) lists what happens in every sharing, leaving and deleting
+case. Keep it in step with the code.
+
 - `src/web` is the app (Preact). It keeps a full copy of each group and a queue of unsent changes on
   the device, and shows one applied on top of the other.
 - `src/server` is a Cloudflare Worker. Each group is a Durable Object with its own small database,
@@ -60,6 +64,27 @@ secrets in `.dev.vars`.
 - Each account is a Durable Object too. It holds the name, the email address, the browsers that are
   signed in, and the person's membership of each group, but no lists. Using a list never touches it.
 - `src/shared` is used by both: the messages, the limits, how changes merge, and the category words.
+
+### Export and deletion
+
+- The export is a zip file built on the device (`src/web/export.ts`): a CSV file for each list, and
+  `everything.json`. Other people's items are in it, because the person can see them, but not their
+  names. Items deleted in the last 30 days and the times used for merging changes are left out.
+- Deleting an account leaves each group, the same way as leaving it by hand. A group nobody else uses
+  is deleted. A shared one keeps its items without the person's name, and gets a new owner if it lost
+  its last one. The account goes last, so a deletion that fails halfway can be tried again.
+- The person's other devices learn about it from `deleted` in the account answer and remove their
+  copies.
+- Cloudflare can restore a Durable Object's database to any point in the
+  [past 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), so a
+  privacy policy should say that deleted data may stay in backups that long.
+
+### Copies for removed people
+
+- When an owner removes someone, `removeMember` first copies the lists into a new group with only that
+  person in it. Its id is derived from the old group and member ids, and the same token opens it, so
+  every device they have finds the same copy, even if the old group is gone by then.
+- A copy costs a written row for each list, item and remembered category, hence the daily limit.
 
 Things that are easy to break:
 

@@ -2,7 +2,7 @@
 // Set CHROME to the path of a Chrome or Chromium if it isn't in the usual place.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,11 +40,17 @@ const google = createServer(async (request, response) => {
   response.end(JSON.stringify({ id_token: token }));
 }).listen(GOOGLE_PORT);
 
+// Everyone in this test has the same address, so the limit per address would get in the way.
+const CONFIG = "wrangler.e2e.jsonc";
+const config = readFileSync("wrangler.jsonc", "utf8");
+assert.match(config, /"limit": 120,/);
+writeFileSync(CONFIG, config.replace('"limit": 120,', '"limit": 10000,'));
+
 const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
 const server = spawn(
   "npx",
   [
-    ...["wrangler", "dev", "--port", PORT, "--persist-to", data],
+    ...["wrangler", "dev", "--config", CONFIG, "--port", PORT, "--persist-to", data],
     "--show-interactive-dev-session=false",
     ...["--var", "GOOGLE_CLIENT_ID:e2e-client", "GOOGLE_CLIENT_SECRET:e2e-secret"],
     `GOOGLE_TEST_SERVER:http://localhost:${GOOGLE_PORT}`,
@@ -199,17 +205,68 @@ try {
     await second.close();
   });
 
-  await step("A removed person loses the lists at once", async () => {
+  const removeBen = async () => {
     await ana.page.goto(URL);
     await ana.page.getByRole("link", { name: "2 people" }).click();
     await ana.page.getByRole("button", { name: "Ben" }).click();
+    await ana.page.screenshot({ path: `${SHOTS}/17-remove.png` });
     await ana.page.getByRole("button", { name: "Remove from group" }).click();
-    await ben.page.getByText("You’re no longer in Home").waitFor();
-    const left = await ben.page.evaluate(() => Object.keys(localStorage));
-    assert.deepEqual(left.sort(), ["groups", "my-name"]);
+    await ana.page.locator(".members").getByText("Ben").waitFor({ state: "detached" });
+  };
+  const comeBack = async () => {
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    await ben.page.goto(await ana.page.getByLabel("Invite link").inputValue());
+    await ben.page.getByRole("button", { name: "Join" }).click();
+    await ben.page.getByRole("link", { name: "2 people" }).waitFor();
+  };
+  const groupsOf = (page) => page.locator(".group h2").allTextContents();
+
+  await step("A removed person loses access at once and keeps a private copy", async () => {
+    await ben.page.goto(URL);
+    await ben.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Coffee").waitFor();
+    await removeBen();
+    await ben.page.getByText("You were removed from Home").waitFor();
+    // The list that was open stays open, now from the copy.
+    await item(ben.page, "Coffee").waitFor();
+    await ben.page.getByRole("link", { name: "My lists" }).click();
+    await ben.page.getByRole("heading", { name: "Home (copy)" }).waitFor();
+    await ben.page.screenshot({ path: `${SHOTS}/18-copy.png` });
+    assert.deepEqual(await groupsOf(ben.page), ["Home (copy)"]);
     const late = await person();
     await late.page.goto(link);
     await late.page.getByText("expired or was cancelled").waitFor();
+  });
+
+  await step("Coming back replaces a copy that wasn't used", async () => {
+    await comeBack();
+    await ben.page.getByRole("heading", { name: "Home (copy)" }).waitFor({ state: "detached" });
+    assert.deepEqual(await groupsOf(ben.page), ["Home"]);
+  });
+
+  await step("Changes made offline before the removal end up in the copy, which then stays", async () => {
+    await ben.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Coffee").waitFor();
+    await ben.context.setOffline(true);
+    await add(ben.page, "Honey");
+    await removeBen();
+    await ben.context.setOffline(false);
+    await ben.page.getByText("You were removed from Home").waitFor();
+    await item(ben.page, "Honey").waitFor();
+    await ana.page.getByRole("link", { name: "My lists" }).click();
+    await ana.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ana.page, "Coffee").waitFor();
+    assert.equal(await item(ana.page, "Honey").count(), 0);
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await comeBack();
+    await ben.page.waitForTimeout(500);
+    assert.deepEqual((await groupsOf(ben.page)).sort(), ["Home", "Home (copy)"]);
+    await ben.page.reload();
+    await ben.page.locator(".group", { hasText: "Home (copy)" }).getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Honey").waitFor();
+    // The rest of the test expects Ana to be alone.
+    await removeBen();
   });
 
   const signIn = (page) => page.getByRole("link", { name: "Continue with Google" }).click();
@@ -295,6 +352,37 @@ try {
     assert.equal(await laptop.page.locator(".group").count(), 1);
   });
 
+  await step("Someone removed while using two devices has one copy on both", async () => {
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    await phone.page.goto(await ana.page.getByLabel("Invite link").inputValue());
+    await phone.page.getByRole("button", { name: "Join" }).click();
+    await phone.page.getByRole("link", { name: "2 people" }).waitFor();
+    await laptop.page.goto(URL);
+    await laptop.page.locator(".group", { hasText: "2 people" }).getByRole("link", { name: "Shopping" }).click();
+    await item(laptop.page, "Coffee").waitFor();
+    await laptop.context.setOffline(true);
+    await add(laptop.page, "Tea");
+    await ana.page.getByRole("button", { name: "Cy" }).click();
+    await ana.page.getByRole("button", { name: "Remove from group" }).click();
+    const copy = phone.page.locator(".group", { hasText: "Home (copy)" });
+    await copy.waitFor();
+    await laptop.context.setOffline(false);
+    await copy.getByRole("link", { name: "Shopping" }).click();
+    await item(phone.page, "Tea").waitFor();
+    await item(laptop.page, "Tea").waitFor();
+    for (const { page } of [phone, laptop]) {
+      await page.goto(URL);
+      await page.getByRole("heading", { name: "Home (copy)" }).waitFor();
+      assert.deepEqual((await groupsOf(page)).sort(), ["Home", "Home (copy)"]);
+    }
+    await copy.getByRole("link", { name: "Share" }).click();
+    await phone.page.getByRole("button", { name: "Delete this group" }).click();
+    await phone.page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await laptop.page.getByRole("heading", { name: "Home (copy)" }).waitFor({ state: "detached" });
+  });
+
   await step("Signing out clears the device, and signing in brings the lists back", async () => {
     await laptop.page.getByRole("link", { name: "Account" }).click();
     await laptop.page.getByText("cy@example.com").waitFor();
@@ -309,6 +397,91 @@ try {
     await item(laptop.page, "Eggs").waitFor();
   });
 
+  const download = async (page) => {
+    const waiting = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download my data" }).first().click();
+    const file = await waiting;
+    assert.match(file.suggestedFilename(), /^shared-lists-\d{4}-\d\d-\d\d\.zip$/);
+    const text = readFileSync(await file.path(), "utf8");
+    // The archive isn't compressed, so the JSON file can be read straight from it.
+    return { text, data: JSON.parse(text.slice(text.indexOf("{"), text.indexOf("\n}") + 2)) };
+  };
+
+  await step("Everything can be downloaded, also offline", async () => {
+    await laptop.page.goto(URL);
+    await laptop.page.getByRole("link", { name: "Account" }).click();
+    const { text, data } = await download(laptop.page);
+    assert.equal(data.complete, true);
+    assert.equal(data.account.email, "cy@example.com");
+    assert.ok(data.account.created && data.groups[0].joined);
+    assert.equal(data.groups[0].lists[0].items[0].text, "Eggs");
+    assert.ok(text.includes("Eggs,,,Dairy and eggs,,no,you"));
+    await laptop.context.setOffline(true);
+    await laptop.page.waitForTimeout(300);
+    const offline = await download(laptop.page);
+    assert.equal(offline.data.complete, false);
+    assert.equal(offline.data.groups[0].lists[0].items[0].text, "Eggs");
+    await laptop.page.getByText("Downloaded what’s on this device").waitFor();
+    await laptop.context.setOffline(false);
+  });
+
+  await step("Deleting an account leaves shared lists to the others and clears every device", async () => {
+    // Cy shares a second group with Di, who has no account, and is its only owner.
+    const di = await person();
+    await phone.page.goto(URL);
+    await phone.page.getByRole("button", { name: "New group" }).click();
+    await phone.page.getByLabel("Group name").fill("Cabin trip");
+    await phone.page.getByRole("button", { name: "Create group" }).click();
+    await phone.page.locator(".group", { hasText: "Cabin trip" }).getByRole("button", { name: "New list" }).click();
+    await phone.page.getByLabel("List name").fill("Packing");
+    await phone.page.getByRole("button", { name: "Add", exact: true }).click();
+    await add(phone.page, "Torch");
+    await phone.page.getByRole("link", { name: "My lists" }).click();
+    await phone.page.locator(".group", { hasText: "Cabin trip" }).getByRole("link", { name: "Share" }).click();
+    await phone.page.getByRole("button", { name: "Get an invite link" }).click();
+    await di.page.goto(await phone.page.getByLabel("Invite link").inputValue());
+    await di.page.getByLabel("Your name").fill("Di");
+    await di.page.getByRole("button", { name: "Join" }).click();
+    await di.page.getByRole("link", { name: "2 people" }).waitFor();
+    await laptop.page.goto(URL);
+    await laptop.page.getByRole("link", { name: "Packing" }).waitFor();
+
+    await phone.page.goto(`${URL}/account`);
+    await phone.page.screenshot({ path: `${SHOTS}/15-your-data.png` });
+    await phone.page.getByRole("button", { name: "Delete my account" }).click();
+    const dialog = phone.page.getByRole("dialog");
+    await dialog.getByText("Only you use Home").waitFor();
+    await dialog.getByText("You share Cabin trip").waitFor();
+    await dialog.getByText("You’re the only owner of Cabin trip").waitFor();
+    await phone.page.screenshot({ path: `${SHOTS}/16-delete.png` });
+    await dialog.getByRole("button", { name: "Delete my account" }).click();
+    await phone.page.getByText("Your account was deleted").waitFor();
+    await phone.page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    assert.deepEqual(await phone.page.evaluate(() => Object.keys(localStorage)), []);
+
+    await di.page.getByRole("link", { name: "Share" }).click();
+    await di.page.locator(".members", { hasText: "Di (you)" }).getByText("Owner").waitFor();
+    assert.equal(await di.page.locator(".members li").count(), 1);
+    await di.page.getByRole("link", { name: "My lists" }).click();
+    await di.page.getByRole("link", { name: "Packing" }).click();
+    await item(di.page, "Torch").waitFor();
+    await laptop.page.goto(URL);
+    await laptop.page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    assert.equal(await laptop.page.evaluate(() => JSON.parse(localStorage.groups).length), 0);
+
+    // Di has no account, and can do the same.
+    await di.page.goto(URL);
+    await di.page.getByRole("link", { name: "Download or delete your data" }).click();
+    const { data } = await download(di.page);
+    assert.equal(data.account, null);
+    assert.equal(data.groups[0].lists[0].items[0].addedBy, "unknown");
+    await di.page.getByRole("button", { name: "Delete my data" }).click();
+    await di.page.getByRole("dialog").getByText("Only you use Cabin trip").waitFor();
+    await di.page.getByRole("dialog").getByRole("button", { name: "Delete my data" }).click();
+    await di.page.getByText("Your data was deleted").waitFor();
+    assert.deepEqual(await di.page.evaluate(() => Object.keys(localStorage)), []);
+  });
+
   // Being offline and opening a dead invite are part of the test, and Chrome logs both.
   const unexpected = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|status of 410/.test(p));
   assert.deepEqual(unexpected, []);
@@ -321,5 +494,6 @@ try {
   await browser?.close();
   google.close();
   process.kill(-server.pid);
+  rmSync(CONFIG);
   rmSync(data, { recursive: true, force: true });
 }

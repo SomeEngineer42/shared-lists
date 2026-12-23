@@ -215,6 +215,8 @@ small,
 }
 
 .text-button {
+  display: inline-flex;
+  align-items: center;
   align-self: flex-start;
   min-height: 44px;
   color: var(--quiet);
@@ -299,6 +301,14 @@ small,
 
 .top .people {
   margin-left: auto;
+}
+
+/* Something in a group that waits for an answer. */
+.notice {
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
 /* Rows */

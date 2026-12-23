@@ -1,7 +1,16 @@
 import { LIMITS } from "../shared/limits";
 import type { ApiError, Credentials } from "../shared/protocol";
 import { cleanName } from "../shared/validate";
-import { finishGoogle, fromAnotherSite, signOut, startGoogle, syncAccount } from "./auth";
+import {
+  deleteAccount,
+  exportAccount,
+  finishGoogle,
+  fromAnotherSite,
+  signOut,
+  startGoogle,
+  syncAccount,
+} from "./auth";
+import { findCopy } from "./copies";
 import type { Env } from "./env";
 import type { Result } from "./group";
 
@@ -12,8 +21,10 @@ const STATUS: Record<ApiError, number> = {
   "bad-request": 400,
   "not-found": 404,
   forbidden: 403,
+  "signed-out": 401,
   "invite-invalid": 410,
   "group-full": 409,
+  "owner-active": 409,
   "too-many-requests": 429,
 };
 
@@ -48,6 +59,11 @@ export default {
           return fromAnotherSite(request)
             ? error("forbidden")
             : syncAccount(request, env, await readBody(request, 32 * 1024));
+        case "GET /api/account/export":
+          return fromAnotherSite(request) ? error("forbidden") : exportAccount(request, env);
+        case "DELETE /api/account":
+          if (fromAnotherSite(request)) return error("forbidden");
+          return (await deleteAccount(request, env)) ?? error("signed-out");
         default:
           return error("not-found");
       }
@@ -117,6 +133,14 @@ export default {
         const name = cleanName((await readBody(request)).name, LIMITS.memberName);
         return name ? reply(await group.renameMe(token, name)) : error("bad-request");
       }
+      case "POST takeover":
+        return reply(await group.askToTakeOver(token));
+      case "DELETE takeover":
+        return reply(await group.stopTakeover(token));
+      case "GET copy":
+        return json(await findCopy(env, id.toString(), token));
+      case "GET me":
+        return reply(await group.exportMe(token));
       case "POST owners/:id":
         return reply(await group.promote(token, target!));
       case "DELETE members/:id":

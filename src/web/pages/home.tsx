@@ -13,7 +13,9 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
     <main class="page">
       <header class="title">
         <h1>My lists</h1>
-        {(account || google) && <a href={links.account}>{account ? "Account" : "Sign in"}</a>}
+        {(account || google !== null) && (
+          <a href={links.account}>{google && !account ? "Sign in" : "Account"}</a>
+        )}
       </header>
       <SyncNote groups={groups} />
       {groups.map((group) => (
@@ -22,9 +24,14 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
       <button type="button" class="button secondary" onClick={() => setCreating(true)}>
         New group
       </button>
+      {!account && (
+        <a class="text-button" href={links.account}>
+          Download or delete your data
+        </a>
+      )}
       {creating && (
         <Dialog title="New group" onClose={() => setCreating(false)}>
-          <NewGroupForm />
+          <NewGroupForm onDone={() => setCreating(false)} />
         </Dialog>
       )}
     </main>
@@ -34,6 +41,8 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
 function GroupSection({ group }: { group: GroupClient }) {
   const [adding, setAdding] = useState(false);
   const { lists, items } = group.view;
+  const info = group.snapshot?.group;
+  const asking = info?.takeover && info.members.find((m) => m.id === info.takeover!.by);
   const people = group.snapshot?.group.members.length ?? 1;
   return (
     <section class="group">
@@ -44,6 +53,11 @@ function GroupSection({ group }: { group: GroupClient }) {
           {people > 1 ? `${people} people` : "Share"}
         </a>
       </header>
+      {asking && group.me?.role === "owner" && (
+        <p>
+          <a href={links.group(group.id)}>{asking.name} asked to become an owner</a>
+        </p>
+      )}
       <ul class="lists">
         {lists.map((list) => {
           const open = items.get(list.id)!.filter((item) => !item.done).length;

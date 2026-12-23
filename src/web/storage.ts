@@ -54,6 +54,19 @@ export const storage = {
     localStorage.removeItem(snapshotKey(groupId));
     for (const key of this.ops(groupId).keys()) localStorage.removeItem(key);
   },
+  /** Puts another group in a group's place, and takes along the changes that weren't sent yet. */
+  moveGroup(groupId: string, to: StoredGroup) {
+    const groups = this.groups().filter((g) => g.groupId !== to.groupId);
+    const index = groups.findIndex((g) => g.groupId === groupId);
+    if (index < 0) return;
+    for (const [key, op] of this.ops(groupId)) {
+      localStorage.setItem(key.replace(opPrefix(groupId), opPrefix(to.groupId)), JSON.stringify(op));
+      localStorage.removeItem(key);
+    }
+    groups[index] = to;
+    localStorage.setItem(GROUPS, JSON.stringify(groups));
+    localStorage.removeItem(snapshotKey(groupId));
+  },
 
   account: () => read<StoredAccount>(ACCOUNT),
   setAccount: ({ name, email }: StoredAccount) =>
@@ -68,6 +81,12 @@ export const storage = {
   /** Groups the person left, until the account has heard about it. */
   left: () => read<LeftGroup[]>(LEFT) ?? [],
   setLeft: (left: LeftGroup[]) => localStorage.setItem(LEFT, JSON.stringify(left)),
+
+  /** Forgets everything about the person on this device. */
+  clear() {
+    for (const { groupId } of this.groups()) this.removeGroup(groupId);
+    for (const key of [GROUPS, ACCOUNT, LEFT, NAME]) localStorage.removeItem(key);
+  },
 
   myName: () => read<string>(NAME) ?? "",
   setMyName: (name: string) => localStorage.setItem(NAME, JSON.stringify(name)),

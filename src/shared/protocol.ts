@@ -86,9 +86,22 @@ export interface Member {
   role: Role;
 }
 
+/** A member's request to become an owner too, because the owners are away. */
+export interface Takeover {
+  /** Id of the member who asked. */
+  by: string;
+  /** When they become an owner, unless an owner declines first. */
+  at: number;
+}
+
 export interface GroupInfo {
   name: string;
   membersCanInvite: boolean;
+  /** The group this is a private copy of, made when its owner was removed there. */
+  copyOf?: string;
+  /** No owner has used the group for so long that a member may ask to take over. */
+  ownersAway?: true;
+  takeover?: Takeover;
   /** Longest-standing first. */
   members: Member[];
 }
@@ -158,6 +171,25 @@ export interface AccountAnswer {
   google: boolean;
   /** Null when nobody is signed in on this browser. */
   account: AccountInfo | null;
+  /** The account this browser was signed in to was deleted, so its lists must go from here too. */
+  deleted?: true;
+}
+
+/** What an account holds besides its groups. */
+export interface AccountData {
+  name: string;
+  email: string;
+  /** Null in an export made while the service couldn't be asked. */
+  created: number | null;
+  /** When each signed-in browser's session was last renewed. */
+  sessions: number[];
+}
+
+/** What a group holds about one member that isn't sent while syncing. */
+export interface MemberData {
+  joined: number;
+  lastActive: number | null;
+  changesToday: number;
 }
 
 export interface Invite {
@@ -169,6 +201,8 @@ export type ApiError =
   | "bad-request"
   | "not-found"
   | "forbidden"
+  | "signed-out"
   | "invite-invalid"
   | "group-full"
+  | "owner-active"
   | "too-many-requests";
