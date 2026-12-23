@@ -15,9 +15,8 @@ What works today, on the web:
 - Someone removed from a group keeps a private copy of its lists
 - Owners and members: only owners invite unless they allow members to, and only owners remove people
 
-Not built yet: Sign in with Apple, the Android and iPhone apps,
-taking over a group whose owner has disappeared, and Home Assistant. Without an account, clearing the
-browser's data loses access to the lists on that device.
+Not built yet: Sign in with Apple, the Android and iPhone apps, and Home Assistant.
+Without an account, clearing the browser's data loses access to the lists on that device.
 
 ## Run it
 

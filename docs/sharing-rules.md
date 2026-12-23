@@ -12,6 +12,7 @@ and people are members of the group. Things that aren't built yet are [at the en
 | Rename the group, change its settings, cancel an invite link | Yes | No |
 | Remove a member | Yes | No |
 | Make a member an owner | Yes | No |
+| Ask to become an owner while every owner is away | No need | Yes |
 | Remove another owner, or make them a member again | No | No |
 | Leave | Yes | Yes |
 
@@ -74,7 +75,16 @@ working.
 | Case | What happens |
 |---|---|
 | An owner stops using the app | They stay an owner, and nothing changes. Any other owner can do everything they could, except remove them. |
-| The only owner stops using the app | Everyone can keep using the lists, but nobody can remove people or change settings, and members can invite only if that was already turned on. See [not built yet](#not-built-yet). |
+| Every owner has been away for 60 days | A member can ask to become an owner too. Until then everyone can keep using the lists, but nobody can remove people or change settings, and members can invite only if that was already turned on. |
+| A member has asked | Everyone in the group sees it on the group's page. Owners see it on their first screen when they open the app; there are no emails or notifications yet. They have 14 days to decline. |
+| Nobody declines | The member becomes an owner. The old owners stay owners too, so nothing is taken from them. |
+| An owner declines | Nothing changes. That owner was in the app, so a member can ask again only after another 60 days without any owner. |
+| An owner comes back but doesn't answer | The request still goes through after the 14 days. |
+| Two members want to take over | One request at a time. The new owner can make the other one an owner. |
+| The member who asked withdraws, leaves, is removed or is made an owner | The request ends. |
+
+"Away" means not opening the app and not changing anything. An automatic connection, such as Home
+Assistant later, doesn't count as being there.
 
 ## Invite links
 
@@ -116,8 +126,7 @@ working.
 
 ## Not built yet
 
-- **Taking over from an absent owner.** The plan proposes that after 60 days without any active owner, a
-  member can ask to take over, and becomes an owner too unless an owner declines within 14 days.
+- **Notifications.** An owner who never opens the app doesn't find out about a request to take over.
 - **Merging a changed copy** back into the group after someone is added back.
 - **Bringing back deleted items** after the 7 seconds.
 - **Cleaning up groups nobody can open** any more.

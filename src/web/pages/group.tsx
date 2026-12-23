@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { renderSVG } from "uqr";
-import { INACTIVE_AFTER, LIMITS } from "../../shared/limits";
+import { INACTIVE_AFTER, LIMITS, TAKEOVER_NOTICE } from "../../shared/limits";
 import type { Invite, Member } from "../../shared/protocol";
 import { api } from "../api";
 import type { GroupClient } from "../group-client";
@@ -27,6 +27,7 @@ export function GroupPage({ group }: { group: GroupClient }) {
       </nav>
       <h1>{info.name}</h1>
       <SyncNote groups={[group]} />
+      <TakeoverPanel group={group} />
 
       <section>
         <h2>Invite people</h2>
@@ -106,6 +107,64 @@ export function GroupPage({ group }: { group: GroupClient }) {
   );
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+
+const longDate = (time: number) =>
+  new Date(time).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+
+/** Lets a member take over from owners who are away, and lets an owner who is back decline. */
+function TakeoverPanel({ group }: { group: GroupClient }) {
+  const { busy, error, run } = useRequest();
+  const { credentials } = group;
+  const { takeover, ownersAway, members } = group.snapshot!.group;
+  const iAmOwner = group.me?.role === "owner";
+  const days = INACTIVE_AFTER / DAY;
+  const button = (label: string, action: () => Promise<unknown>, secondary = false) => (
+    <button
+      type="button"
+      class={secondary ? "button secondary" : "button"}
+      disabled={busy}
+      onClick={() => void run(async () => void (await action()))}
+    >
+      {label}
+    </button>
+  );
+
+  if (takeover) {
+    const mine = takeover.by === credentials.memberId;
+    const name = members.find((m) => m.id === takeover.by)?.name ?? "Someone";
+    return (
+      <section class="notice">
+        <h2>{mine ? "You asked to become an owner" : `${name} asked to become an owner`}</h2>
+        <p>
+          No owner had used this group for {days} days.{" "}
+          {iAmOwner
+            ? `Unless an owner declines, ${name} becomes an owner too on ${longDate(takeover.at)}. You stay an owner either way.`
+            : `It happens on ${longDate(takeover.at)}, unless an owner declines before then.`}
+        </p>
+        <div class="actions">
+          {iAmOwner && button("Make an owner now", () => api.makeOwner(credentials, takeover.by))}
+          {iAmOwner && button("Decline", () => api.stopTakeover(credentials), true)}
+          {mine && button("Cancel my request", () => api.stopTakeover(credentials), true)}
+        </div>
+        <ErrorText>{error}</ErrorText>
+      </section>
+    );
+  }
+  if (!ownersAway || iAmOwner) return null;
+  return (
+    <section class="notice">
+      <h2>No owner has been here for {days} days</h2>
+      <p>
+        You can ask to become an owner too, so that someone can manage this group. The owners see
+        your request when they open the app, and have {TAKEOVER_NOTICE / DAY} days to decline.
+      </p>
+      {button("Ask to become an owner", () => api.askToTakeOver(credentials))}
+      <ErrorText>{error}</ErrorText>
+    </section>
+  );
+}
+
 function InvitePanel(props: { group: GroupClient; canCancel: boolean; lists: number }) {
   const { credentials } = props.group;
   const [invite, setInvite] = useState<Invite | null>(null);
@@ -131,11 +190,7 @@ function InvitePanel(props: { group: GroupClient; canCancel: boolean; lists: num
   }
 
   const link = links.invite(credentials.groupId, invite.secret);
-  const expires = new Date(invite.expires).toLocaleDateString([], {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
+  const expires = longDate(invite.expires);
   return (
     <div class="invite">
       <img
@@ -262,7 +317,7 @@ function LeaveDialog({ group, onClose }: { group: GroupClient; onClose: () => vo
         <p>
           You’re the only owner. To choose who takes over, make someone an owner first. Otherwise it
           will be the person who has been here longest and used it in the last{" "}
-          {INACTIVE_AFTER / (24 * 60 * 60 * 1000)} days.
+          {INACTIVE_AFTER / DAY} days.
         </p>
       )}
       <div class="actions">

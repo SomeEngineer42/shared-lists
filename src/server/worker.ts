@@ -24,6 +24,7 @@ const STATUS: Record<ApiError, number> = {
   "signed-out": 401,
   "invite-invalid": 410,
   "group-full": 409,
+  "owner-active": 409,
   "too-many-requests": 429,
 };
 
@@ -132,6 +133,10 @@ export default {
         const name = cleanName((await readBody(request)).name, LIMITS.memberName);
         return name ? reply(await group.renameMe(token, name)) : error("bad-request");
       }
+      case "POST takeover":
+        return reply(await group.askToTakeOver(token));
+      case "DELETE takeover":
+        return reply(await group.stopTakeover(token));
       case "GET copy":
         return json(await findCopy(env, id.toString(), token));
       case "GET me":

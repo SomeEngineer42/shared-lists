@@ -86,11 +86,22 @@ export interface Member {
   role: Role;
 }
 
+/** A member's request to become an owner too, because the owners are away. */
+export interface Takeover {
+  /** Id of the member who asked. */
+  by: string;
+  /** When they become an owner, unless an owner declines first. */
+  at: number;
+}
+
 export interface GroupInfo {
   name: string;
   membersCanInvite: boolean;
   /** The group this is a private copy of, made when its owner was removed there. */
   copyOf?: string;
+  /** No owner has used the group for so long that a member may ask to take over. */
+  ownersAway?: true;
+  takeover?: Takeover;
   /** Longest-standing first. */
   members: Member[];
 }
@@ -193,4 +204,5 @@ export type ApiError =
   | "signed-out"
   | "invite-invalid"
   | "group-full"
+  | "owner-active"
   | "too-many-requests";

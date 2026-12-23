@@ -303,6 +303,14 @@ small,
   margin-left: auto;
 }
 
+/* Something in a group that waits for an answer. */
+.notice {
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
 /* Rows */
 
 .group > header {

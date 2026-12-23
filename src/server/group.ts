@@ -5,6 +5,7 @@ import {
   INACTIVE_AFTER,
   INVITE_LIFETIME,
   LIMITS,
+  TAKEOVER_NOTICE,
 } from "../shared/limits";
 import { mergeChoice, mergeItem, mergeList, type Stamped } from "../shared/merge";
 import {
@@ -23,6 +24,7 @@ import {
   type RejectReason,
   type Role,
   type ServerMessage,
+  type Takeover,
 } from "../shared/protocol";
 import { isOp, parseMessage } from "../shared/validate";
 import { copyFor } from "./copies";
@@ -40,6 +42,7 @@ interface Settings {
   membersCanInvite: boolean;
   invite: Invite | null;
   copyOf?: string;
+  takeover?: Takeover;
 }
 
 /**
@@ -292,6 +295,31 @@ export class Group extends DurableObject<Env> {
     if (me?.role !== "owner") return fail("forbidden");
     if (!this.member(memberId)) return fail("not-found");
     this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", memberId);
+    this.settleTakeover();
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  /** Asks to become an owner too. Works only while every owner is away. */
+  async askToTakeOver(token: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (me?.role !== "member") return fail("forbidden");
+    if (!this.ownersAway()) return fail("owner-active");
+    const settings = this.settings;
+    // One request at a time. Everyone sees the one that is already there.
+    if (settings.takeover) return ok(null);
+    this.settings = { ...settings, takeover: { by: me.id, at: Date.now() + TAKEOVER_NOTICE } };
+    this.broadcastGroup();
+    return ok(null);
+  }
+
+  /** An owner declines a request to take over, or the member who asked withdraws it. */
+  async stopTakeover(token: string): Promise<Result<null>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    const { takeover, ...settings } = this.settings;
+    if (me.role !== "owner" && takeover?.by !== me.id) return fail("forbidden");
+    this.settings = settings;
     this.broadcastGroup();
     return ok(null);
   }
@@ -341,6 +369,7 @@ export class Group extends DurableObject<Env> {
         this.state = state;
         // They may have seen the current link, which would let them straight back in.
         this.settings = { ...this.settings, invite: null };
+        this.settleTakeover();
       });
     }
     for (const ws of this.ctx.getWebSockets(target.id)) ws.close(CLOSE.removed, "removed");
@@ -399,6 +428,11 @@ export class Group extends DurableObject<Env> {
       delete state.active[extra.id];
       delete state.changes[extra.id];
       this.state = state;
+      const { takeover } = this.settings;
+      if (takeover?.by === extra.id) {
+        this.settings = { ...this.settings, takeover: { ...takeover, by: keep.id } };
+      }
+      this.settleTakeover();
     });
     // Not "removed", which would make the device delete its lists. It reconnects as the kept member.
     for (const ws of this.ctx.getWebSockets(extra.id)) ws.close(1012, "merged");
@@ -686,8 +720,9 @@ export class Group extends DurableObject<Env> {
     if (!id || !secret || !this.exists()) return null;
     const hash = await sha256(secret);
     // Read after waiting, so that someone removed in the meantime is not let through.
-    const member = this.exists() ? this.member(id) : undefined;
-    return member && member.token === hash ? member : null;
+    if (!this.exists() || this.member(id)?.token !== hash) return null;
+    this.settleTakeover();
+    return this.member(id) ?? null;
   }
 
   private async inviteWorks(secret: string): Promise<boolean> {
@@ -712,10 +747,37 @@ export class Group extends DurableObject<Env> {
     return this.sql.exec<MemberRow>("SELECT * FROM members ORDER BY joined, id").toArray();
   }
 
+  private ownersAway(): boolean {
+    const { active } = this.state;
+    const cutoff = Date.now() - INACTIVE_AFTER;
+    return this.members().every((m) => m.role !== "owner" || (active[m.id] ?? m.joined) <= cutoff);
+  }
+
+  /**
+   * Finishes a request to take over that nobody declined in time, and drops one whose member left
+   * or is an owner by now. Runs when someone uses the group, so waiting needs no alarm.
+   */
+  private settleTakeover(): void {
+    const { takeover, ...settings } = this.settings;
+    if (!takeover) return;
+    const waiting = this.member(takeover.by)?.role === "member";
+    if (waiting && takeover.at > Date.now()) return;
+    if (waiting) this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", takeover.by);
+    this.settings = settings;
+    this.broadcastGroup();
+  }
+
   private groupInfo(): GroupInfo {
-    const { name, membersCanInvite, copyOf } = this.settings;
+    const { name, membersCanInvite, copyOf, takeover } = this.settings;
     const members = this.members().map(({ id, name, role }) => ({ id, name, role }));
-    return { name, membersCanInvite, members, ...(copyOf && { copyOf }) };
+    return {
+      name,
+      membersCanInvite,
+      members,
+      ...(copyOf && { copyOf }),
+      ...(this.ownersAway() && { ownersAway: true }),
+      ...(takeover && { takeover }),
+    };
   }
 
   private get settings(): Settings {

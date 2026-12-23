@@ -41,6 +41,8 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
 function GroupSection({ group }: { group: GroupClient }) {
   const [adding, setAdding] = useState(false);
   const { lists, items } = group.view;
+  const info = group.snapshot?.group;
+  const asking = info?.takeover && info.members.find((m) => m.id === info.takeover!.by);
   const people = group.snapshot?.group.members.length ?? 1;
   return (
     <section class="group">
@@ -51,6 +53,11 @@ function GroupSection({ group }: { group: GroupClient }) {
           {people > 1 ? `${people} people` : "Share"}
         </a>
       </header>
+      {asking && group.me?.role === "owner" && (
+        <p>
+          <a href={links.group(group.id)}>{asking.name} asked to become an owner</a>
+        </p>
+      )}
       <ul class="lists">
         {lists.map((list) => {
           const open = items.get(list.id)!.filter((item) => !item.done).length;

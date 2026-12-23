@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INACTIVE_AFTER, LIMITS } from "../../src/shared/limits";
+import { INACTIVE_AFTER, LIMITS, TAKEOVER_NOTICE } from "../../src/shared/limits";
 import type { Credentials } from "../../src/shared/protocol";
 import { call, createGroup, Device, id, inside, invite, itemOp, join, listOp } from "./helpers";
 
@@ -240,5 +240,89 @@ describe("the copy a removed person gets", () => {
     expect(await copyOf(people.at(-2)!)).not.toBeNull();
     expect(await copyOf(people.at(-1)!)).toBeNull();
     expect(await roles(ana)).toEqual({ Ana: "owner" });
+  });
+});
+
+describe("taking over from owners who are away", () => {
+  const ask = (who: Credentials) => call("POST", `/${who.groupId}/takeover`, { token: who.token });
+  const stop = (who: Credentials) => call("DELETE", `/${who.groupId}/takeover`, { token: who.token });
+  const away = (...people: Credentials[]) =>
+    inside(people[0]!, (group) => {
+      const state = group.state;
+      for (const { memberId } of people) state.active[memberId] = Date.now() - INACTIVE_AFTER - 1;
+      group.state = state;
+    });
+  const timePasses = (who: Credentials) =>
+    inside(who, (group) => {
+      const { takeover, ...settings } = group.settings;
+      group.settings = { ...settings, takeover: { ...takeover, at: Date.now() } };
+    });
+  const info = async (who: Credentials) => (await (await Device.connect(who)).next("hello")).group;
+
+  it("makes the member an owner too when nobody declines in time", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana, "Ben");
+    await away(ana);
+    expect((await info(ben)).ownersAway).toBe(true);
+    expect((await ask(ben)).status).toBe(200);
+    const { takeover } = await info(ben);
+    expect(takeover!.by).toBe(ben.memberId);
+    expect(takeover!.at).toBeGreaterThan(Date.now() + TAKEOVER_NOTICE - 60_000);
+    expect(await roles(ben)).toEqual({ Ana: "owner", Ben: "member" });
+    await timePasses(ben);
+    const after = await info(ben);
+    expect(after.members.map((m) => m.role)).toEqual(["owner", "owner"]);
+    expect(after).not.toHaveProperty("takeover");
+  });
+
+  it("needs every owner to be away, and a member to ask", async () => {
+    const ana = await createGroup();
+    const [ben, cy] = [await join(ana, "Ben"), await join(ana, "Cy")];
+    await promote(ana, ben);
+    await away(ana);
+    expect(await info(cy)).not.toHaveProperty("ownersAway");
+    expect(await ask(cy)).toEqual({ status: 409, body: { error: "owner-active" } });
+    await away(ana, ben);
+    expect((await ask(ben)).status).toBe(403);
+    expect((await ask({ ...cy, token: `${cy.memberId}.wrong` })).status).toBe(403);
+    expect((await ask(cy)).status).toBe(200);
+  });
+
+  it("can be declined by an owner or withdrawn, but not stopped by other members", async () => {
+    const ana = await createGroup();
+    const [ben, cy] = [await join(ana, "Ben"), await join(ana, "Cy")];
+    await away(ana);
+    await ask(ben);
+    await ask(cy);
+    expect((await info(cy)).takeover!.by).toBe(ben.memberId);
+    expect((await stop(cy)).status).toBe(403);
+    expect((await stop(ben)).status).toBe(200);
+    await ask(cy);
+    expect((await info(ana)).takeover!.by).toBe(cy.memberId);
+    expect((await stop(ana)).status).toBe(200);
+    // Ana was here, so the 60 days start again.
+    expect((await ask(cy)).status).toBe(409);
+    expect(await roles(ana)).toEqual({ Ana: "owner", Ben: "member", Cy: "member" });
+  });
+
+  it("ends when the member leaves, is removed or is made an owner", async () => {
+    const ana = await createGroup();
+    for (const end of [(b: Credentials) => remove(b, b), (b: Credentials) => remove(ana, b), (b: Credentials) => promote(ana, b)]) {
+      const ben = await join(ana, "Ben");
+      await away(ana);
+      await ask(ben);
+      expect(await inside(ana, (group) => group.settings.takeover.by)).toBe(ben.memberId);
+      await end(ben);
+      expect(await inside(ana, (group) => group.settings.takeover)).toBeUndefined();
+    }
+  });
+
+  it("moves along when the member's two memberships become one", async () => {
+    const ana = await createGroup();
+    const [phone, laptop] = [await join(ana, "Ben"), await join(ana, "Ben 2")];
+    await away(ana);
+    await ask(laptop);
+    await inside(ana, (group) => group.claim(laptop.token, phone.token));
+    expect((await info(phone)).takeover!.by).toBe(phone.memberId);
   });
 });

@@ -15,6 +15,7 @@ const MESSAGES: Record<ApiError | "offline" | "server", string> = {
   "signed-out": "You’ve been signed out. Sign in again first.",
   "invite-invalid": "This invite link has expired or was cancelled. Ask for a new one.",
   "group-full": "This group is full.",
+  "owner-active": "An owner has used this group again, so nobody needs to take over.",
   "too-many-requests": "That was a lot at once. Wait a minute and try again.",
   offline: "You need to be online for this. Check your connection and try again.",
   server: "The service isn’t answering right now. Try again in a few minutes.",
@@ -81,6 +82,10 @@ export const api = {
     request<MemberData>("GET", `/groups/${groupId}/me`, { token }),
   makeOwner: ({ groupId, token }: Credentials, memberId: string) =>
     request<null>("POST", `/groups/${groupId}/owners/${memberId}`, { token }),
+  askToTakeOver: ({ groupId, token }: Credentials) =>
+    request<null>("POST", `/groups/${groupId}/takeover`, { token }),
+  stopTakeover: ({ groupId, token }: Credentials) =>
+    request<null>("DELETE", `/groups/${groupId}/takeover`, { token }),
   remove: ({ groupId, token }: Credentials, memberId: string) =>
     request<null>("DELETE", `/groups/${groupId}/members/${memberId}`, { token }),
 };
