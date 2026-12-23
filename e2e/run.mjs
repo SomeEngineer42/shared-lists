@@ -128,6 +128,8 @@ try {
       await add(ana.page, text);
     }
     await item(ben.page, "pasta").getByText("2 lb").waitFor();
+    // The last one added. Until it arrives, its heading is missing.
+    await item(ben.page, "Birthday present").waitFor();
     const headings = await ben.page.locator(".category h2").allTextContents();
     assert.deepEqual(headings, [
       "Fruit and vegetables",

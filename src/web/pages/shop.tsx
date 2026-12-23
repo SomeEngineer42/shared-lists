@@ -113,27 +113,27 @@ export function ShopPage(props: { group: GroupClient; listId: string; shopId: st
 }
 
 function AisleRow(props: { label: string; value: string; onChange: (typed: string) => void }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
-  const latest = useRef({ text, ...props });
-  latest.current = { text, ...props };
+  /** What is being typed, or null when the field shows what is saved. */
+  const [typed, setTyped] = useState<string | null>(null);
   const save = () => {
-    const { text, value, onChange } = latest.current;
-    if (text !== value) onChange(text);
+    if (typed !== null && typed !== props.value) props.onChange(typed);
+    setTyped(null);
   };
   // Going back on a phone can close the page without leaving the field first.
-  useEffect(() => save, []);
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => () => latest.current(), []);
   return (
     <li>
       <label>
         <span class="name">{props.label}</span>
         <input
-          value={text}
+          value={typed ?? props.value}
           maxLength={LIMITS.aisle}
           placeholder="Aisle"
           enterkeyhint="next"
           autocomplete="off"
-          onInput={(event) => setText(event.currentTarget.value)}
+          onInput={(event) => setTyped(event.currentTarget.value)}
           onBlur={save}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
