@@ -1,15 +1,18 @@
 import type {
+  AccountData,
   AccountAnswer,
   ApiError,
   Credentials,
   Invite,
   LeftGroup,
+  MemberData,
 } from "../shared/protocol";
 
 const MESSAGES: Record<ApiError | "offline" | "server", string> = {
   "bad-request": "That didn’t work. Check what you typed and try again.",
   "not-found": "That doesn’t exist any more.",
   forbidden: "Only an owner can do that.",
+  "signed-out": "You’ve been signed out. Sign in again first.",
   "invite-invalid": "This invite link has expired or was cancelled. Ask for a new one.",
   "group-full": "This group is full.",
   "too-many-requests": "That was a lot at once. Wait a minute and try again.",
@@ -53,6 +56,8 @@ export const api = {
   syncAccount: (add: Credentials[], left: LeftGroup[]) =>
     request<AccountAnswer>("POST", "/account", { body: { add, left } }),
   signOut: () => request<null>("POST", "/auth/sign-out"),
+  exportAccount: () => request<AccountData | null>("GET", "/account/export"),
+  deleteAccount: () => request<null>("DELETE", "/account"),
 
   createGroup: (name: string, memberName: string) =>
     request<Credentials>("POST", "/groups", { body: { name, memberName } }),
@@ -69,6 +74,8 @@ export const api = {
     { groupId, token }: Credentials,
     patch: { name?: string; membersCanInvite?: boolean },
   ) => request<null>("PATCH", `/groups/${groupId}`, { token, body: patch }),
+  exportMe: ({ groupId, token }: Credentials) =>
+    request<MemberData>("GET", `/groups/${groupId}/me`, { token }),
   makeOwner: ({ groupId, token }: Credentials, memberId: string) =>
     request<null>("POST", `/groups/${groupId}/owners/${memberId}`, { token }),
   remove: ({ groupId, token }: Credentials, memberId: string) =>

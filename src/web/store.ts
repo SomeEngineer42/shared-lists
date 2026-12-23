@@ -3,6 +3,7 @@ import { splitAmount } from "../shared/amounts";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
 import type { AccountAnswer, Credentials, Item, List } from "../shared/protocol";
 import { api, RequestError } from "./api";
+import { buildExport } from "./export";
 import { GroupClient } from "./group-client";
 import { go, links } from "./router";
 import { newId, storage, type StoredAccount } from "./storage";
@@ -19,6 +20,8 @@ const REJECTED = {
 
 /** How often returning to the app checks for groups joined or left on another device. */
 const ACCOUNT_CHECK = 5 * 60 * 1000;
+/** How long an export waits for the newest version of the lists. */
+const EXPORT_WAIT = 10_000;
 const RETURN_TO = "return-to";
 
 /** Everything the app shows: the account, the groups on this device and a short message. */
@@ -30,6 +33,8 @@ class Store {
   /** True from coming back from Google until the person's lists are here. */
   signingIn = false;
   toast: Toast | null = null;
+  /** True while leaving every group, so that each one doesn't announce itself. */
+  private deleting = false;
   private toastTimer = 0;
   private accountCheckedAt = 0;
   private accountSync: Promise<unknown> = Promise.resolve();
@@ -105,7 +110,7 @@ class Store {
    * Brings this device and the account in line. One runs at a time, so that each starts from what
    * the last one stored.
    */
-  syncAccount(): Promise<void> {
+  syncAccount(): Promise<AccountAnswer> {
     const next = this.accountSync.then(async () => {
       const add = storage
         .groups()
@@ -119,13 +124,101 @@ class Store {
         storage.setLeft(storage.left().filter((l) => !heard.has(l.memberId)));
       }
       this.follow(answer);
+      return answer;
     });
     this.accountSync = next.catch(() => {});
     return next;
   }
 
-  private follow({ google, account }: AccountAnswer): void {
+  /** Everything the app holds about the person, as a zip file. Works offline with what is here. */
+  async exportData(): Promise<{ file: Blob; complete: boolean }> {
+    let complete = true;
+    const ask = async <T>(question: Promise<T>): Promise<T | null> => {
+      try {
+        return await question;
+      } catch {
+        complete = false;
+        return null;
+      }
+    };
+    await ask(this.syncAccount());
+    if (!(await this.upToDate())) complete = false;
+    const account = this.account && (await ask(api.exportAccount()));
+    const groups = await Promise.all(
+      this.groups.map(async (group) => ({
+        group: group.snapshot?.group ?? null,
+        myId: group.credentials.memberId,
+        ...group.view,
+        server: group.status === "gone" ? null : await ask(api.exportMe(group.credentials)),
+      })),
+    );
+    // Without an answer, at least what this device knows.
+    const known = account ?? (this.account && { ...this.account, created: null, sessions: [] });
+    const source = { account: known, myName: storage.myName(), groups, complete };
+    const file = new Blob([buildExport(source, new Date())], { type: "application/zip" });
+    return { file, complete };
+  }
+
+  /** Waits until every group has the server's newest version. False if that doesn't work out. */
+  private upToDate(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const finish = (result: boolean) => {
+        clearTimeout(timer);
+        stop();
+        resolve(result);
+      };
+      const look = () => {
+        if (this.groups.some((g) => g.status === "offline")) finish(false);
+        else if (this.groups.every((g) => g.status !== "connecting")) finish(true);
+      };
+      const timer = setTimeout(() => finish(false), EXPORT_WAIT);
+      const stop = this.subscribe(look);
+      look();
+    });
+  }
+
+  /**
+   * Leaves every group and forgets the person, on the server and here. Deletes the account too if
+   * `withAccount` is set. If it fails halfway, trying again finishes it.
+   */
+  async deleteEverything(withAccount: boolean): Promise<void> {
+    this.deleting = true;
+    try {
+      if (withAccount) {
+        // Makes sure that the account has every group before it leaves them all.
+        const { deleted } = await this.syncAccount();
+        // Already deleted if an earlier try worked but its answer got lost.
+        if (!deleted) await api.deleteAccount();
+        for (const group of storage.groups()) if (group.inAccount) storage.removeGroup(group.groupId);
+      }
+      for (const { inAccount: _, ...credentials } of storage.groups()) {
+        try {
+          await api.remove(credentials, credentials.memberId);
+        } catch (error) {
+          // No longer in the group, or the group no longer exists.
+          const left = error instanceof RequestError && ["forbidden", "not-found"].includes(error.code);
+          if (!left) throw error;
+        }
+        storage.removeGroup(credentials.groupId);
+      }
+      storage.clear();
+      this.account = null;
+    } finally {
+      this.deleting = false;
+      this.syncGroups();
+    }
+  }
+
+  private follow({ google, account, deleted }: AccountAnswer): void {
     this.google = google;
+    if (deleted && this.account) {
+      for (const group of storage.groups()) if (group.inAccount) storage.removeGroup(group.groupId);
+      storage.clearAccount();
+      storage.setMyName("");
+      this.account = null;
+      this.syncGroups();
+      return this.show({ text: "Your account was deleted, so its lists were removed from this device." });
+    }
     if (!account) {
       if (this.account) {
         storage.clearAccount();
@@ -223,6 +316,7 @@ class Store {
     const group = new GroupClient(credentials, {
       changed: () => this.changed(),
       removed: (name) => {
+        if (this.deleting) return storage.removeGroup(credentials.groupId);
         this.forgetGroup(credentials.groupId);
         this.show({ text: `You’re no longer in ${name}, so its lists were removed from this device.` });
       },

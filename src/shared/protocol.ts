@@ -158,6 +158,25 @@ export interface AccountAnswer {
   google: boolean;
   /** Null when nobody is signed in on this browser. */
   account: AccountInfo | null;
+  /** The account this browser was signed in to was deleted, so its lists must go from here too. */
+  deleted?: true;
+}
+
+/** What an account holds besides its groups. */
+export interface AccountData {
+  name: string;
+  email: string;
+  /** Null in an export made while the service couldn't be asked. */
+  created: number | null;
+  /** When each signed-in browser's session was last renewed. */
+  sessions: number[];
+}
+
+/** What a group holds about one member that isn't sent while syncing. */
+export interface MemberData {
+  joined: number;
+  lastActive: number | null;
+  changesToday: number;
 }
 
 export interface Invite {
@@ -169,6 +188,7 @@ export type ApiError =
   | "bad-request"
   | "not-found"
   | "forbidden"
+  | "signed-out"
   | "invite-invalid"
   | "group-full"
   | "too-many-requests";

@@ -18,6 +18,7 @@ import {
   type Invite,
   type Item,
   type List,
+  type MemberData,
   type Op,
   type RejectReason,
   type Role,
@@ -218,6 +219,17 @@ export class Group extends DurableObject<Env> {
     this.sql.exec("UPDATE members SET name = ? WHERE id = ?", name, me.id);
     this.broadcastGroup();
     return ok(null);
+  }
+
+  async exportMe(token: string): Promise<Result<MemberData>> {
+    const me = await this.authenticate(token);
+    if (!me) return fail("forbidden");
+    const { active, changes, day } = this.state;
+    return ok({
+      joined: me.joined,
+      lastActive: active[me.id] ?? null,
+      changesToday: day === utcDay(Date.now()) ? (changes[me.id] ?? 0) : 0,
+    });
   }
 
   async promote(token: string, memberId: string): Promise<Result<null>> {

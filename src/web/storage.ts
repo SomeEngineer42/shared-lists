@@ -69,6 +69,12 @@ export const storage = {
   left: () => read<LeftGroup[]>(LEFT) ?? [],
   setLeft: (left: LeftGroup[]) => localStorage.setItem(LEFT, JSON.stringify(left)),
 
+  /** Forgets everything about the person on this device. */
+  clear() {
+    for (const { groupId } of this.groups()) this.removeGroup(groupId);
+    for (const key of [GROUPS, ACCOUNT, LEFT, NAME]) localStorage.removeItem(key);
+  },
+
   myName: () => read<string>(NAME) ?? "",
   setMyName: (name: string) => localStorage.setItem(NAME, JSON.stringify(name)),
 

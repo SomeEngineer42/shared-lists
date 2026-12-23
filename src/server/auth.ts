@@ -92,9 +92,12 @@ export async function syncAccount(
       readList(body.add, isCredentials),
       readList(body.left, isLeftGroup),
     );
-    answer.account = result?.account ?? null;
-    if (!result) headers.set("Set-Cookie", cookie(SESSION, "", 0));
-    else if (result.refreshed) headers.set("Set-Cookie", sessionCookie(open.session));
+    if (result === "deleted") answer.deleted = true;
+    else answer.account = result?.account ?? null;
+    if (!answer.account) headers.set("Set-Cookie", cookie(SESSION, "", 0));
+    else if (result !== "deleted" && result?.refreshed) {
+      headers.set("Set-Cookie", sessionCookie(open.session));
+    }
   }
   return Response.json(answer, { headers });
 }
@@ -102,6 +105,23 @@ export async function syncAccount(
 export async function signOut(request: Request, env: Env): Promise<Response> {
   const open = openSession(request, env);
   if (open) await open.account.signOut(open.secret);
+  return Response.json(null, {
+    headers: { "Cache-Control": "no-store", "Set-Cookie": cookie(SESSION, "", 0) },
+  });
+}
+
+/** Null when nobody is signed in on this browser. */
+export async function exportAccount(request: Request, env: Env): Promise<Response> {
+  const open = openSession(request, env);
+  return Response.json(open && (await open.account.export(open.secret)), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+/** Returns null when nobody is signed in on this browser, and then nothing was deleted. */
+export async function deleteAccount(request: Request, env: Env): Promise<Response | null> {
+  const open = openSession(request, env);
+  if (!open || !(await open.account.delete(open.secret))) return null;
   return Response.json(null, {
     headers: { "Cache-Control": "no-store", "Set-Cookie": cookie(SESSION, "", 0) },
   });

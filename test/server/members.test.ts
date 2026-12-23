@@ -148,3 +148,15 @@ describe("removing people", () => {
     expect(await active()).toBeGreaterThan(5);
   });
 });
+
+describe("a member's own data", () => {
+  it("is given to that member only", async () => {
+    const ana = await createGroup();
+    const device = await Device.connect(ana);
+    await device.push(listOp(id("list")));
+    const get = (token: string) => call("GET", `/${ana.groupId}/me`, { token });
+    const now = expect.closeTo(Date.now(), -5);
+    expect((await get(ana.token)).body).toEqual({ joined: now, lastActive: now, changesToday: 1 });
+    expect((await get(`${ana.memberId}.wrong`)).status).toBe(403);
+  });
+});

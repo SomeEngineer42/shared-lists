@@ -215,6 +215,8 @@ small,
 }
 
 .text-button {
+  display: inline-flex;
+  align-items: center;
   align-self: flex-start;
   min-height: 44px;
   color: var(--quiet);

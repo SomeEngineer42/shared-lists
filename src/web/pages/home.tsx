@@ -13,7 +13,9 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
     <main class="page">
       <header class="title">
         <h1>My lists</h1>
-        {(account || google) && <a href={links.account}>{account ? "Account" : "Sign in"}</a>}
+        {(account || google !== null) && (
+          <a href={links.account}>{google && !account ? "Sign in" : "Account"}</a>
+        )}
       </header>
       <SyncNote groups={groups} />
       {groups.map((group) => (
@@ -22,9 +24,14 @@ export function HomePage({ groups }: { groups: GroupClient[] }) {
       <button type="button" class="button secondary" onClick={() => setCreating(true)}>
         New group
       </button>
+      {!account && (
+        <a class="text-button" href={links.account}>
+          Download or delete your data
+        </a>
+      )}
       {creating && (
         <Dialog title="New group" onClose={() => setCreating(false)}>
-          <NewGroupForm />
+          <NewGroupForm onDone={() => setCreating(false)} />
         </Dialog>
       )}
     </main>
