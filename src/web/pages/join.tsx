@@ -1,12 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
 import { LIMITS } from "../../shared/limits";
 import { api } from "../api";
-import { ErrorText, useRequest } from "../parts";
+import { ErrorText, GoogleButton, useRequest } from "../parts";
 import { go, links } from "../router";
 import { storage } from "../storage";
-import { store } from "../store";
+import { store, useStore } from "../store";
 
 export function JoinPage({ groupId, invite }: { groupId: string; invite: string }) {
+  const { account, google } = useStore();
   const [group, setGroup] = useState<{ name: string; members: number } | null>(null);
   const [name, setName] = useState(storage.myName());
   const preview = useRequest();
@@ -38,6 +39,12 @@ export function JoinPage({ groupId, invite }: { groupId: string; invite: string 
         You’ll share its lists with {group.members === 1 ? "1 person" : `${group.members} people`}.
         Everyone in the group can see and change them, and can keep a copy.
       </p>
+      {google && !account && (
+        <>
+          <GoogleButton />
+          <p class="quiet">Or join without an account, on this device only.</p>
+        </>
+      )}
       <form
         class="stack"
         onSubmit={(event) => {

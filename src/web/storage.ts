@@ -1,5 +1,5 @@
 import type { CategoryId } from "../shared/categories";
-import type { Credentials, GroupInfo, Item, List, Op } from "../shared/protocol";
+import type { Credentials, GroupInfo, Item, LeftGroup, List, Op } from "../shared/protocol";
 
 /** What the server last told this device about a group. */
 export interface Snapshot {
@@ -12,7 +12,20 @@ export interface Snapshot {
   choices: Record<string, CategoryId>;
 }
 
+/** A group on this device. */
+export interface StoredGroup extends Credentials {
+  /** The account has it too. If it later disappears there, the person left it on another device. */
+  inAccount?: boolean;
+}
+
+export interface StoredAccount {
+  name: string;
+  email: string;
+}
+
 const GROUPS = "groups";
+const ACCOUNT = "account";
+const LEFT = "left-groups";
 const NAME = "my-name";
 const snapshotKey = (groupId: string) => `group/${groupId}/copy`;
 const opPrefix = (groupId: string) => `group/${groupId}/op/`;
@@ -27,10 +40,13 @@ function read<T>(key: string): T | null {
 }
 
 export const storage = {
-  groups: () => read<Credentials[]>(GROUPS) ?? [],
-  addGroup(credentials: Credentials) {
-    const others = this.groups().filter((g) => g.groupId !== credentials.groupId);
-    localStorage.setItem(GROUPS, JSON.stringify([...others, credentials]));
+  groups: () => read<StoredGroup[]>(GROUPS) ?? [],
+  /** Adds a group, or replaces it where it stands. */
+  addGroup(group: StoredGroup) {
+    const groups = this.groups();
+    const index = groups.findIndex((g) => g.groupId === group.groupId);
+    groups.splice(index < 0 ? groups.length : index, 1, group);
+    localStorage.setItem(GROUPS, JSON.stringify(groups));
   },
   removeGroup(groupId: string) {
     const others = this.groups().filter((g) => g.groupId !== groupId);
@@ -38,6 +54,20 @@ export const storage = {
     localStorage.removeItem(snapshotKey(groupId));
     for (const key of this.ops(groupId).keys()) localStorage.removeItem(key);
   },
+
+  account: () => read<StoredAccount>(ACCOUNT),
+  setAccount: ({ name, email }: StoredAccount) =>
+    localStorage.setItem(ACCOUNT, JSON.stringify({ name, email })),
+  /** Forgets who was signed in. The groups stay, and belong to this device again. */
+  clearAccount() {
+    localStorage.removeItem(ACCOUNT);
+    localStorage.removeItem(LEFT);
+    for (const { inAccount: _, ...group } of this.groups()) this.addGroup(group);
+  },
+
+  /** Groups the person left, until the account has heard about it. */
+  left: () => read<LeftGroup[]>(LEFT) ?? [],
+  setLeft: (left: LeftGroup[]) => localStorage.setItem(LEFT, JSON.stringify(left)),
 
   myName: () => read<string>(NAME) ?? "",
   setMyName: (name: string) => localStorage.setItem(NAME, JSON.stringify(name)),
@@ -77,7 +107,7 @@ export const storage = {
   /** Calls back when another tab changes something. */
   onChange(callback: (what: { groups: true } | { groupId: string }) => void) {
     addEventListener("storage", (event) => {
-      if (event.key === null || event.key === GROUPS) return callback({ groups: true });
+      if (event.key === null || event.key === GROUPS || event.key === ACCOUNT) return callback({ groups: true });
       const groupId = /^group\/([^/]+)\//.exec(event.key)?.[1];
       if (groupId) callback({ groupId });
     });

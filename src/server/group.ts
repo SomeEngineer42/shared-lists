@@ -265,6 +265,39 @@ export class Group extends DurableObject<Env> {
     return ok(null);
   }
 
+  /**
+   * Checks a membership that someone wants to keep in their account. If the account already has
+   * another one here, such as from a second device that joined by link, the two become one person.
+   * Says which token to use from now on, or null if neither works.
+   */
+  async claim(offered: string, stored: string | null): Promise<"offered" | "stored" | null> {
+    const kept = stored ? await this.authenticate(stored) : null;
+    const extra = await this.authenticate(offered);
+    // Read again, because they may have been removed while the other token was checked.
+    const keep = kept && this.exists() ? this.member(kept.id) : undefined;
+    if (!keep) return extra ? "offered" : null;
+    if (!extra || extra.id === keep.id) return "stored";
+
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "UPDATE members SET role = ?, joined = ? WHERE id = ?",
+        extra.role === "owner" ? "owner" : keep.role,
+        Math.min(extra.joined, keep.joined),
+        keep.id,
+      );
+      this.sql.exec("DELETE FROM members WHERE id = ?", extra.id);
+      const state = this.state;
+      state.active[keep.id] = Math.max(state.active[keep.id] ?? 0, state.active[extra.id] ?? 0);
+      delete state.active[extra.id];
+      delete state.changes[extra.id];
+      this.state = state;
+    });
+    // Not "removed", which would make the device delete its lists. It reconnects as the kept member.
+    for (const ws of this.ctx.getWebSockets(extra.id)) ws.close(1012, "merged");
+    this.broadcastGroup();
+    return "stored";
+  }
+
   // ---- Live connections ----
 
   override async fetch(request: Request): Promise<Response> {

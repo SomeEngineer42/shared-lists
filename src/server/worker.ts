@@ -1,9 +1,11 @@
 import { LIMITS } from "../shared/limits";
 import type { ApiError, Credentials } from "../shared/protocol";
 import { cleanName } from "../shared/validate";
+import { finishGoogle, fromAnotherSite, signOut, startGoogle, syncAccount } from "./auth";
 import type { Env } from "./env";
 import type { Result } from "./group";
 
+export { Account } from "./account";
 export { Group } from "./group";
 
 const STATUS: Record<ApiError, number> = {
@@ -21,8 +23,8 @@ const error = (code: ApiError) => json({ error: code }, STATUS[code]);
 const reply = (result: Result<unknown>) =>
   result.ok ? json(result.value) : error(result.error);
 
-async function readBody(request: Request): Promise<Record<string, unknown>> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > 4096) return {};
+async function readBody(request: Request, maxLength = 4096): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > maxLength) return {};
   const body = await request.json().catch(() => null);
   return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
 }
@@ -30,10 +32,28 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
+    const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
     const [, , resource, groupId, action, target, ...rest] = url.pathname.split("/");
+
+    if (resource === "auth" || resource === "account") {
+      if (!(await env.API_LIMIT.limit({ key: address })).success) return error("too-many-requests");
+      switch (`${request.method} ${url.pathname}`) {
+        case "GET /api/auth/google":
+          return startGoogle(request, env);
+        case "GET /api/auth/google/callback":
+          return finishGoogle(request, env);
+        case "POST /api/auth/sign-out":
+          return fromAnotherSite(request) ? error("forbidden") : signOut(request, env);
+        case "POST /api/account":
+          return fromAnotherSite(request)
+            ? error("forbidden")
+            : syncAccount(request, env, await readBody(request, 32 * 1024));
+        default:
+          return error("not-found");
+      }
+    }
     if (resource !== "groups" || rest.length > 0) return error("not-found");
 
-    const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
     const limiter = groupId ? env.API_LIMIT : env.CREATE_LIMIT;
     if (!(await limiter.limit({ key: address })).success) return error("too-many-requests");
 

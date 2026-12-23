@@ -1,4 +1,10 @@
-import type { ApiError, Credentials, Invite } from "../shared/protocol";
+import type {
+  AccountAnswer,
+  ApiError,
+  Credentials,
+  Invite,
+  LeftGroup,
+} from "../shared/protocol";
 
 const MESSAGES: Record<ApiError | "offline" | "server", string> = {
   "bad-request": "That didn’t work. Check what you typed and try again.",
@@ -25,7 +31,7 @@ async function request<T>(
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/groups${path}`, {
+    response = await fetch(`/api${path}`, {
       method,
       headers: {
         "Content-Type": "application/json",
@@ -43,23 +49,28 @@ async function request<T>(
 }
 
 export const api = {
+  /** Sends what the account doesn't know yet, and gets everything it has. */
+  syncAccount: (add: Credentials[], left: LeftGroup[]) =>
+    request<AccountAnswer>("POST", "/account", { body: { add, left } }),
+  signOut: () => request<null>("POST", "/auth/sign-out"),
+
   createGroup: (name: string, memberName: string) =>
-    request<Credentials>("POST", "", { body: { name, memberName } }),
+    request<Credentials>("POST", "/groups", { body: { name, memberName } }),
   preview: (groupId: string, invite: string) =>
-    request<{ name: string; members: number }>("POST", `/${groupId}/preview`, { body: { invite } }),
+    request<{ name: string; members: number }>("POST", `/groups/${groupId}/preview`, { body: { invite } }),
   join: (groupId: string, invite: string, memberName: string) =>
-    request<Credentials>("POST", `/${groupId}/join`, { body: { invite, memberName } }),
+    request<Credentials>("POST", `/groups/${groupId}/join`, { body: { invite, memberName } }),
 
   invite: ({ groupId, token }: Credentials) =>
-    request<Invite>("POST", `/${groupId}/invite`, { token }),
+    request<Invite>("POST", `/groups/${groupId}/invite`, { token }),
   cancelInvite: ({ groupId, token }: Credentials) =>
-    request<null>("DELETE", `/${groupId}/invite`, { token }),
+    request<null>("DELETE", `/groups/${groupId}/invite`, { token }),
   update: (
     { groupId, token }: Credentials,
     patch: { name?: string; membersCanInvite?: boolean },
-  ) => request<null>("PATCH", `/${groupId}`, { token, body: patch }),
+  ) => request<null>("PATCH", `/groups/${groupId}`, { token, body: patch }),
   makeOwner: ({ groupId, token }: Credentials, memberId: string) =>
-    request<null>("POST", `/${groupId}/owners/${memberId}`, { token }),
+    request<null>("POST", `/groups/${groupId}/owners/${memberId}`, { token }),
   remove: ({ groupId, token }: Credentials, memberId: string) =>
-    request<null>("DELETE", `/${groupId}/members/${memberId}`, { token }),
+    request<null>("DELETE", `/groups/${groupId}/members/${memberId}`, { token }),
 };

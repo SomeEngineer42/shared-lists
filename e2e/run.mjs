@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -12,10 +13,42 @@ const URL = `http://localhost:${PORT}`;
 const SHOTS = "e2e/shots";
 mkdirSync(SHOTS, { recursive: true });
 
+// Stands in for Google. Everyone who signs in is the person named in `googlePerson`.
+const GOOGLE_PORT = 8798;
+let googlePerson;
+const nonces = new Map();
+const google = createServer(async (request, response) => {
+  const url = new globalThis.URL(request.url, `http://localhost:${GOOGLE_PORT}`);
+  if (url.pathname === "/o/oauth2/v2/auth") {
+    const code = `code-${nonces.size}`;
+    nonces.set(code, url.searchParams.get("nonce"));
+    const back = new globalThis.URL(url.searchParams.get("redirect_uri"));
+    back.search = new URLSearchParams({ code, state: url.searchParams.get("state") });
+    return response.writeHead(302, { Location: back.href }).end();
+  }
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  const claims = {
+    iss: "https://accounts.google.com",
+    aud: "e2e-client",
+    exp: Date.now() / 1000 + 60,
+    nonce: nonces.get(new URLSearchParams(body).get("code")),
+    ...googlePerson,
+  };
+  const token = `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`;
+  response.setHeader("Content-Type", "application/json");
+  response.end(JSON.stringify({ id_token: token }));
+}).listen(GOOGLE_PORT);
+
 const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
 const server = spawn(
   "npx",
-  ["wrangler", "dev", "--port", PORT, "--persist-to", data, "--show-interactive-dev-session=false"],
+  [
+    ...["wrangler", "dev", "--port", PORT, "--persist-to", data],
+    "--show-interactive-dev-session=false",
+    ...["--var", "GOOGLE_CLIENT_ID:e2e-client", "GOOGLE_CLIENT_SECRET:e2e-secret"],
+    `GOOGLE_TEST_SERVER:http://localhost:${GOOGLE_PORT}`,
+  ],
   { stdio: ["ignore", "pipe", "pipe"], detached: true },
 );
 let log = "";
@@ -61,6 +94,7 @@ try {
   await step("Ana starts and gets two lists", async () => {
     await ana.page.goto(URL);
     await ana.page.screenshot({ path: `${SHOTS}/1-welcome.png` });
+    await ana.page.getByRole("button", { name: "Start without an account" }).click();
     await ana.page.getByLabel("Your name").fill("Ana");
     await ana.page.getByRole("button", { name: "Start my lists" }).click();
     await ana.page.getByRole("link", { name: "Shopping" }).waitFor();
@@ -178,6 +212,103 @@ try {
     await late.page.getByText("expired or was cancelled").waitFor();
   });
 
+  const signIn = (page) => page.getByRole("link", { name: "Continue with Google" }).click();
+  const cy = { sub: "cy-1", given_name: "Cy", email: "cy@example.com" };
+  const phone = await person();
+  const laptop = await person({ viewport: { width: 1000, height: 760 }, colorScheme: "dark" });
+
+  await step("A new person signs in with Google and has lists at once", async () => {
+    googlePerson = cy;
+    await phone.page.goto(URL);
+    await phone.page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    await phone.page.screenshot({ path: `${SHOTS}/10-google.png` });
+    await signIn(phone.page);
+    await phone.page.getByRole("link", { name: "Shopping" }).click();
+    await add(phone.page, "Eggs");
+  });
+
+  await step("The same lists open on another device", async () => {
+    await laptop.page.goto(URL);
+    await signIn(laptop.page);
+    await laptop.page.getByRole("link", { name: "Shopping" }).click();
+    await item(laptop.page, "Eggs").waitFor();
+    assert.equal(await laptop.page.evaluate(() => JSON.parse(localStorage.groups).length), 1);
+  });
+
+  await step("Lists made without an account are kept when signing in", async () => {
+    googlePerson = { sub: "ana-1", given_name: "Ana", email: "ana@example.com" };
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "Sign in" }).click();
+    await ana.page.screenshot({ path: `${SHOTS}/11-sign-in.png` });
+    await signIn(ana.page);
+    await ana.page.getByRole("link", { name: "Account" }).waitFor();
+    await ana.page.getByRole("link", { name: "Shopping" }).waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/12-home-signed-in.png` });
+    const again = await person();
+    await again.page.goto(URL);
+    await signIn(again.page);
+    await again.page.getByRole("link", { name: "Shopping" }).click();
+    await item(again.page, "Coffee").waitFor();
+    await again.context.close();
+  });
+
+  await step("Signing in on an invite leads back to it, and a double membership becomes one", async () => {
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    link = await ana.page.getByLabel("Invite link").inputValue();
+    const tablet = await person();
+    await tablet.page.goto(link);
+    await tablet.page.getByLabel("Your name").fill("Cy tablet");
+    await tablet.page.getByRole("button", { name: "Join" }).click();
+    await tablet.page.getByRole("link", { name: "2 people" }).waitFor();
+
+    googlePerson = cy;
+    await phone.page.goto(link);
+    await phone.page.getByRole("button", { name: "Join" }).click();
+    await phone.page.getByRole("link", { name: "3 people" }).waitFor();
+
+    const guest = await person();
+    googlePerson = { sub: "di-1", given_name: "Di", email: "di@example.com" };
+    await guest.page.goto(link);
+    await guest.page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    await guest.page.screenshot({ path: `${SHOTS}/13-join.png` });
+    await signIn(guest.page);
+    await guest.page.getByRole("heading", { name: "Join Home" }).waitFor();
+    assert.equal(await guest.page.getByLabel("Your name").inputValue(), "Di");
+
+    googlePerson = cy;
+    await tablet.page.getByRole("link", { name: "Sign in" }).click();
+    await signIn(tablet.page);
+    await tablet.page.getByRole("link", { name: "2 people" }).waitFor();
+    await ana.page.locator(".members").getByText("Cy tablet").waitFor({ state: "detached" });
+    assert.equal(await tablet.page.locator(".group").count(), 2);
+  });
+
+  await step("Leaving a group on one device removes it on the others", async () => {
+    await phone.page.getByRole("link", { name: "2 people" }).click();
+    await phone.page.getByRole("button", { name: "Leave this group" }).click();
+    await phone.page.getByRole("dialog").getByRole("button", { name: "Leave" }).click();
+    await phone.page.getByRole("heading", { name: "My lists" }).waitFor();
+    await laptop.page.goto(URL);
+    await laptop.page.getByRole("link", { name: "Shopping" }).waitFor();
+    await laptop.page.waitForTimeout(500);
+    assert.equal(await laptop.page.locator(".group").count(), 1);
+  });
+
+  await step("Signing out clears the device, and signing in brings the lists back", async () => {
+    await laptop.page.getByRole("link", { name: "Account" }).click();
+    await laptop.page.getByText("cy@example.com").waitFor();
+    await laptop.page.screenshot({ path: `${SHOTS}/14-account.png` });
+    await laptop.page.getByRole("button", { name: "Sign out" }).click();
+    await laptop.page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+    await laptop.page.getByRole("link", { name: "Continue with Google" }).waitFor();
+    const keys = await laptop.page.evaluate(() => Object.keys(localStorage).sort());
+    assert.deepEqual(keys, ["groups", "my-name"]);
+    await signIn(laptop.page);
+    await laptop.page.getByRole("link", { name: "Shopping" }).click();
+    await item(laptop.page, "Eggs").waitFor();
+  });
+
   // Being offline and opening a dead invite are part of the test, and Chrome logs both.
   const unexpected = problems.filter((p) => !/ERR_INTERNET_DISCONNECTED|status of 410/.test(p));
   assert.deepEqual(unexpected, []);
@@ -188,6 +319,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close();
+  google.close();
   process.kill(-server.pid);
   rmSync(data, { recursive: true, force: true });
 }

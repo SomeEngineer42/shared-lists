@@ -1,10 +1,9 @@
 import { useState } from "preact/hooks";
 import { LIMITS } from "../../shared/limits";
-import { api } from "../api";
-import { ErrorText, useRequest } from "../parts";
+import { ErrorText, GoogleButton, useRequest } from "../parts";
 import { go, links } from "../router";
 import { storage } from "../storage";
-import { addList, store } from "../store";
+import { store, useStore } from "../store";
 
 /** Creates a group. Also used by the home page to add another one. */
 export function NewGroupForm({ starterLists = false }: { starterLists?: boolean }) {
@@ -17,13 +16,7 @@ export function NewGroupForm({ starterLists = false }: { starterLists?: boolean 
       onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          const credentials = await api.createGroup(groupName.trim(), name.trim());
-          storage.setMyName(name.trim());
-          const group = store.addGroup(credentials);
-          if (starterLists) {
-            addList(group, "Shopping");
-            addList(group, "To-do", false);
-          }
+          await store.startGroup(groupName.trim(), name.trim(), starterLists);
           go(links.home);
         });
       }}
@@ -60,6 +53,21 @@ export function NewGroupForm({ starterLists = false }: { starterLists?: boolean 
 }
 
 export function WelcomePage() {
+  const { account, google } = useStore();
+  const [guest, setGuest] = useState(false);
+  // Empty until the service says whether it offers Google, so nothing jumps.
+  let start = null;
+  if (account || guest || google === false) start = <NewGroupForm starterLists />;
+  else if (google) {
+    start = (
+      <div class="stack">
+        <GoogleButton />
+        <button type="button" class="text-button" onClick={() => setGuest(true)}>
+          Start without an account
+        </button>
+      </div>
+    );
+  }
   return (
     <main class="page welcome">
       <h1>Lists you can share</h1>
@@ -67,7 +75,12 @@ export function WelcomePage() {
         Make a shopping list, invite the people you live with, and everyone sees changes as they
         happen. It’s free, has no ads, and works without a signal.
       </p>
-      <NewGroupForm starterLists />
+      {start}
+      {account && (
+        <p class="quiet">
+          Signed in as {account.email}. <a href={links.account}>Account</a>
+        </p>
+      )}
       <p class="quiet">Been invited? Open the link you were sent.</p>
     </main>
   );
