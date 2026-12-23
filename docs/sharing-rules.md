@@ -8,6 +8,7 @@ and people are members of the group. Things that aren't built yet are [at the en
 | | Owner | Member |
 |---|---|---|
 | Add, edit, tick off and delete items and lists | Yes | Yes |
+| Add, change and delete stores and their aisles, and pick a list's store | Yes | Yes |
 | Invite people | Yes | Only if an owner turns on "Members can invite people" |
 | Rename the group, change its settings, cancel an invite link | Yes | No |
 | Remove a member | Yes | No |
@@ -26,6 +27,7 @@ Only an owner can do this, and only to a member.
 |---|---|
 | A member is removed | They lose access at once. They get a **private copy** of the lists as they were, named "Home (copy)", which only they can see and which they own. The items they added also stay in the group, without their name. The invite link stops working. |
 | The group changes after that | The copy doesn't change, and changes to the copy don't reach the group. |
+| The group has stores with aisles | The copy has them too, as they were. |
 | They have several devices | Each device with the same account shows the same single copy. |
 | They were offline when it happened | They see the old lists until they reconnect, and then the copy. Changes they made offline go into the copy, not the group. |
 | The group has no lists | There is nothing to copy, so they get none. |
@@ -112,15 +114,18 @@ Assistant later, doesn't count as being there.
 |---|---|
 | Two people change different things about an item, such as its name and its quantity | Both changes are kept. |
 | Two people change the same thing | The later change wins, by when it was made, not when it arrived. |
+| Two people fill in aisles for the same store | Both are kept, unless they set the same one. Then the later change wins. |
+| Two people rearrange the walking order of a store | The later order wins as a whole. |
+| Someone picks another store for a list | The list is sorted for that store for everyone. |
 | One deletes an item and another edits it | It stays deleted. |
-| Someone deletes an item or list by mistake | Undo is offered for 7 seconds. After that it can't be brought back in the app. |
+| Someone deletes an item, list or store by mistake | Undo is offered for 7 seconds. After that it can't be brought back in the app. |
 | A device is offline for a long time | Its changes are sent when it returns, except changes to items that were deleted more than 30 days before. |
 
 ## Limits
 
 | Limit | What happens there |
 |---|---|
-| 1,000 items, lists and remembered categories in a group | New ones are refused. Deleting some makes room, but only 30 days later. |
+| 1,000 items, lists, remembered categories, stores and aisles in a group | New ones are refused. Deleting some makes room, but only 30 days later. |
 | 200 changes per person per group per day | More changes stay on the device and are sent within half an hour after midnight UTC. |
 | 50 groups in an account | More groups stay on the device they were joined on. |
 

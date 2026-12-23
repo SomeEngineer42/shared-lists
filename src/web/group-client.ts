@@ -1,11 +1,11 @@
 import type { CategoryId } from "../shared/categories";
 import { LIMITS } from "../shared/limits";
-import { mergeItem, mergeList, type Stamped } from "../shared/merge";
+import type { Aisles, Target } from "../shared/layout";
+import { mergeItem, mergeList, mergeShop, type Stamped } from "../shared/merge";
 import {
   CLOSE,
   WS_PROTOCOL,
   WS_TOKEN_PREFIX,
-  type Choice,
   type ChoiceOp,
   type Credentials,
   type Item,
@@ -14,7 +14,11 @@ import {
   type ListOp,
   type Op,
   type Pace,
+  type PlaceOp,
+  type Rows,
   type ServerMessage,
+  type Shop,
+  type ShopOp,
 } from "../shared/protocol";
 import { storage, type Snapshot } from "./storage";
 
@@ -33,9 +37,18 @@ export interface View {
   /** Items by list id, in display order. */
   items: Map<string, Item[]>;
   choices: Record<string, CategoryId>;
+  /** By name. */
+  shops: Shop[];
+  /** Aisles by shop id. */
+  aisles: Map<string, Aisles>;
 }
 
-export type NewOp = Omit<ListOp, "at"> | Omit<ItemOp, "at"> | Omit<ChoiceOp, "at">;
+export type NewOp =
+  | Omit<ListOp, "at">
+  | Omit<ItemOp, "at">
+  | Omit<ChoiceOp, "at">
+  | Omit<ShopOp, "at">
+  | Omit<PlaceOp, "at">;
 
 const byPosition = (a: { pos: number; id: string }, b: { pos: number; id: string }) =>
   a.pos - b.pos || (a.id < b.id ? -1 : 1);
@@ -158,7 +171,9 @@ export class GroupClient {
     clearTimeout(this.connectTimer);
     const url = new URL(`/api/groups/${this.id}/sync`, location.href);
     url.protocol = url.protocol.replace("http", "ws");
-    url.searchParams.set("since", String(this.snapshot?.seq ?? -1));
+    // An older version of the app didn't keep shops, so its copy has to be fetched again in full.
+    const known = this.snapshot?.shops ? this.snapshot.seq : -1;
+    url.searchParams.set("since", String(known));
     const ws = new WebSocket(url, [WS_PROTOCOL, WS_TOKEN_PREFIX + this.credentials.token]);
     this.ws = ws;
     this.greeted = false;
@@ -214,8 +229,10 @@ export class GroupClient {
           lists: { ...old?.lists },
           items: { ...old?.items },
           choices: { ...old?.choices },
+          shops: { ...old?.shops },
+          places: { ...old?.places },
         };
-        this.store(msg.lists, msg.items, msg.choices);
+        this.store(msg);
         this.greeted = true;
         this.failures = 0;
         this.follow(msg.pace);
@@ -227,13 +244,13 @@ export class GroupClient {
       case "changes":
         if (!this.snapshot) return;
         this.snapshot.seq = msg.seq;
-        this.store(msg.lists, msg.items, msg.choices);
+        this.store(msg);
         this.changed();
         break;
       case "group":
         if (!this.snapshot) return;
         this.snapshot.group = msg.group;
-        this.store([], [], []);
+        storage.saveSnapshot(this.id, this.snapshot);
         this.changed();
         break;
       case "ack": {
@@ -265,7 +282,7 @@ export class GroupClient {
     }
   }
 
-  private store(lists: List[], items: Item[], choices: Choice[]): void {
+  private store({ lists, items, choices, shops, places }: Rows): void {
     const snapshot = this.snapshot!;
     for (const list of lists) {
       if (list.deleted) delete snapshot.lists[list.id];
@@ -276,6 +293,16 @@ export class GroupClient {
       else snapshot.items[item.id] = item;
     }
     for (const choice of choices) snapshot.choices[choice.id] = choice.category;
+    snapshot.shops ??= {};
+    for (const shop of shops) {
+      if (shop.deleted) delete snapshot.shops[shop.id];
+      else snapshot.shops[shop.id] = shop;
+    }
+    snapshot.places ??= {};
+    for (const { id, aisle } of places) {
+      if (aisle) snapshot.places[id] = aisle;
+      else delete snapshot.places[id];
+    }
     storage.saveSnapshot(this.id, snapshot);
   }
 
@@ -328,12 +355,19 @@ export class GroupClient {
     const lists: Record<string, List> = { ...this.snapshot?.lists };
     const items: Record<string, Item> = { ...this.snapshot?.items };
     const choices: Record<string, CategoryId> = { ...this.snapshot?.choices };
+    const shops: Record<string, Shop> = { ...this.snapshot?.shops };
+    const places: Record<string, string> = { ...this.snapshot?.places };
     for (const op of this.ops.values()) {
       if (op.k === "list") {
         const row = mergeList(stamped(lists[op.id]), op, op.at);
         if (row) lists[op.id] = row;
       } else if (op.k === "choice") {
         choices[op.id] = op.category;
+      } else if (op.k === "shop") {
+        const row = mergeShop(stamped(shops[op.id]), op, op.at);
+        if (row) shops[op.id] = row;
+      } else if (op.k === "place") {
+        places[op.id] = op.aisle;
       } else {
         const row = mergeItem(stamped(items[op.id]), op, op.at, this.credentials.memberId);
         if (row) items[op.id] = row;
@@ -343,7 +377,17 @@ export class GroupClient {
       lists: Object.values(lists).filter((l) => !l.deleted).sort(byPosition),
       items: new Map(),
       choices,
+      shops: Object.values(shops)
+        .filter((s) => !s.deleted)
+        .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)),
+      aisles: new Map(),
     };
+    for (const shop of view.shops) view.aisles.set(shop.id, {});
+    for (const [id, aisle] of Object.entries(places)) {
+      const slash = id.indexOf("/");
+      const aisles = view.aisles.get(id.slice(0, slash));
+      if (aisles && aisle) aisles[id.slice(slash + 1) as Target] = aisle;
+    }
     for (const list of view.lists) view.items.set(list.id, []);
     for (const item of Object.values(items)) {
       if (!item.deleted) view.items.get(item.listId)?.push(item);

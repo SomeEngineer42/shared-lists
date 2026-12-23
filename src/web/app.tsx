@@ -3,6 +3,7 @@ import { GroupPage } from "./pages/group";
 import { HomePage } from "./pages/home";
 import { JoinPage } from "./pages/join";
 import { ListPage } from "./pages/list";
+import { ShopPage } from "./pages/shop";
 import { WelcomePage } from "./pages/welcome";
 import { links, useRoute } from "./router";
 import { store, useStore } from "./store";
@@ -20,7 +21,9 @@ export function App() {
   else if (route.page === "home") page = <HomePage groups={groups} />;
   else if (!group) page = <Missing />;
   else if (route.page === "group") page = <GroupPage key={group.id} group={group} />;
-  else page = <ListPage key={route.listId} group={group} listId={route.listId} />;
+  else if (route.page === "shop") {
+    page = <ShopPage key={route.shopId} {...route} group={group} />;
+  } else page = <ListPage key={route.listId} group={group} listId={route.listId} />;
 
   return (
     <>

@@ -1,13 +1,32 @@
 import { useEffect, useState } from "preact/hooks";
 import { showAmount } from "../../shared/amounts";
-import { CATEGORIES, choiceKey, type CategoryId } from "../../shared/categories";
+import { CATEGORIES, categoryName, choiceKey, type CategoryId } from "../../shared/categories";
+import {
+  aisleFor,
+  aisleName,
+  categoryTarget,
+  cleanAisle,
+  itemTarget,
+  stopFor,
+  stops,
+  type Aisles,
+} from "../../shared/layout";
 import { LIMITS } from "../../shared/limits";
-import type { Item, List } from "../../shared/protocol";
+import type { Item, List, Shop } from "../../shared/protocol";
 import { Missing } from "../app";
 import type { GroupClient, NewOp } from "../group-client";
 import { Dialog, Icon, LineForm, SyncNote } from "../parts";
 import { go, links } from "../router";
-import { addItem, categoryFor, change, deleteItems, deleteList } from "../store";
+import {
+  addItem,
+  addShop,
+  categoryFor,
+  change,
+  deleteItems,
+  deleteList,
+  setAisle,
+} from "../store";
+import { stopName } from "./shop";
 
 export function ListPage({ group, listId }: { group: GroupClient; listId: string }) {
   const [editing, setEditing] = useState<Item | null>(null);
@@ -16,6 +35,7 @@ export function ListPage({ group, listId }: { group: GroupClient; listId: string
   if (!list) return group.snapshot ? <Missing /> : <main class="page">Loading…</main>;
 
   const items = group.view.items.get(listId)!;
+  const shop = shopOf(group, list);
   const open = items.filter((item) => !item.done);
   const done = items.filter((item) => item.done);
   const row = (item: Item) => (
@@ -43,10 +63,11 @@ export function ListPage({ group, listId }: { group: GroupClient; listId: string
       </nav>
       <h1>{list.name}</h1>
       <SyncNote groups={[group]} />
+      {list.shopping && <ShopLine group={group} list={list} />}
 
       {items.length === 0 && <p class="empty">Nothing here yet. Add the first item below.</p>}
       {items.length > 0 && open.length === 0 && <p class="empty">All done.</p>}
-      {sections(list, open).map(({ id, name, items }) => (
+      {sections(list, open, shop, shop && group.view.aisles.get(shop.id)).map(({ id, name, items }) => (
         <section key={id} class="category" aria-label={name || undefined}>
           {name && <h2>{name}</h2>}
           <ul class="items">{items.map(row)}</ul>
@@ -111,8 +132,89 @@ export function ListPage({ group, listId }: { group: GroupClient; listId: string
   );
 }
 
-/** Splits a shopping list by category. Headings only appear once there is something to sort. */
-function sections(list: List, items: Item[]): { id: string; name: string; items: Item[] }[] {
+/** The shop a list is sorted for. */
+const shopOf = (group: GroupClient, list: List): Shop | undefined =>
+  list.shopping ? group.view.shops.find((s) => s.id === list.shopId) : undefined;
+
+/** Picks the store that a shopping list is sorted for, and leads to its aisles. */
+function ShopLine({ group, list }: { group: GroupClient; list: List }) {
+  const [adding, setAdding] = useState(false);
+  const { shops } = group.view;
+  const shop = shopOf(group, list);
+  return (
+    <div class="shop-line">
+      {shops.length === 0 ? (
+        <button type="button" class="text-button" onClick={() => setAdding(true)}>
+          Sort by the aisles in your store
+        </button>
+      ) : (
+        <select
+          aria-label="Store"
+          value={shop?.id ?? ""}
+          onChange={(event) => {
+            const { value } = event.currentTarget;
+            if (value === "add") {
+              event.currentTarget.value = shop?.id ?? "";
+              return setAdding(true);
+            }
+            change(group, { k: "list", id: list.id, shopId: value || null });
+          }}
+        >
+          <option value="">No store</option>
+          {shops.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+          <option value="add">Add a store…</option>
+        </select>
+      )}
+      {shop && (
+        <a class="text-button" href={links.shop(group.id, list.id, shop.id)}>
+          Edit aisles
+        </a>
+      )}
+      {adding && (
+        <Dialog title="Add a store" onClose={() => setAdding(false)}>
+          <p>
+            Set its aisles once, and this list sorts itself in the order you walk the store.
+            Everyone in {group.snapshot?.group.name ?? "this group"} can use and correct them.
+          </p>
+          <LineForm
+            label="Store name"
+            button="Add"
+            maxLength={LIMITS.shopName}
+            onSubmit={(name) => go(links.shop(group.id, list.id, addShop(group, list, name)))}
+          />
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+interface Section {
+  id: string;
+  name: string;
+  items: Item[];
+}
+
+/**
+ * Splits a shopping list by aisle if it has a shop, and otherwise by category. Headings only appear
+ * once there is something to sort.
+ */
+function sections(list: List, items: Item[], shop?: Shop, aisles: Aisles = {}): Section[] {
+  if (shop) {
+    const rank = (item: Item) => CATEGORIES.findIndex((c) => c.id === item.category);
+    return stops(shop.order, aisles)
+      .map((stop) => ({
+        id: stop,
+        name: stopName(stop),
+        items: items
+          .filter((item) => stopFor(aisles, item.text, item.category) === stop)
+          .sort((a, b) => rank(a) - rank(b)),
+      }))
+      .filter((section) => section.items.length > 0);
+  }
   if (!list.shopping || items.every((item) => item.category === "other")) {
     return items.length > 0 ? [{ id: "all", name: "", items }] : [];
   }
@@ -189,12 +291,23 @@ function EditItem(props: { group: GroupClient; list: List; item: Item; onClose: 
   const [unit, setUnit] = useState(item.unit);
   const [note, setNote] = useState(item.note);
   const [picked, setPicked] = useState<CategoryId | null>(null);
+  const shop = shopOf(group, list);
+  const aisles = (shop && group.view.aisles.get(shop.id)) ?? {};
+  /** What someone typed as the aisle, or null while they haven't. */
+  const [aisle, setAisleText] = useState<string | null>(null);
+  const [scope, setScope] = useState<"category" | "item" | null>(null);
   const addedBy = group.snapshot?.group.members.find((m) => m.id === item.by);
   const name = text.trim();
   // Until someone picks a category, it follows the name.
   const category =
     picked ??
     (item.categorySource === "auto" && name !== item.text ? categoryFor(group, name) : item.category);
+
+  const ownAisle = Boolean(aisles[itemTarget(name)]);
+  // The first aisle for a category usually holds for all of it. A second one is an exception.
+  const categoryAisle = aisles[categoryTarget(category)];
+  const aisleScope =
+    scope ?? (ownAisle || category === "other" || (categoryAisle && aisle?.trim()) ? "item" : "category");
 
   const save = () => {
     // Only what was edited is sent, so it can't undo someone else's change to another field.
@@ -216,6 +329,12 @@ function EditItem(props: { group: GroupClient; list: List; item: Item; onClose: 
       ops.push({ k: "choice", id: key, category: picked });
     }
     if (ops.length > 0) change(group, ...ops);
+    if (shop && aisle !== null && key) {
+      const target = aisleScope === "item" ? itemTarget(name) : categoryTarget(category);
+      // Its own aisle would hide the one for the category.
+      if (aisleScope === "category" && ownAisle) setAisle(group, shop, itemTarget(name), "");
+      setAisle(group, shop, target, aisle);
+    }
     onClose();
   };
 
@@ -278,6 +397,36 @@ function EditItem(props: { group: GroupClient; list: List; item: Item; onClose: 
             </select>
             {picked && <small>Your group’s lists will remember this for {name}.</small>}
           </label>
+        )}
+        {shop && (
+          <label>
+            Aisle at {shop.name}
+            <input
+              value={aisle ?? aisleFor(aisles, name, category)}
+              maxLength={LIMITS.aisle}
+              placeholder="7"
+              onInput={(event) => setAisleText(event.currentTarget.value)}
+              autocomplete="off"
+            />
+          </label>
+        )}
+        {shop && aisle !== null && (
+          <fieldset>
+            <legend>
+              {aisle.trim() ? `Use ${aisleName(cleanAisle(aisle))} for` : "Clear the aisle for"}
+            </legend>
+            {(["category", "item"] as const).map((value) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="aisle-scope"
+                  checked={aisleScope === value}
+                  onChange={() => setScope(value)}
+                />
+                {value === "item" ? `Only ${name}` : `Everything in ${categoryName(category)}`}
+              </label>
+            ))}
+          </fieldset>
         )}
         <label>
           Note

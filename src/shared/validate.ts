@@ -1,4 +1,5 @@
 import { choiceKey, isCategory } from "./categories";
+import { isAisle, isStop, isTarget } from "./layout";
 import { LIMITS } from "./limits";
 import type { ClientMessage, Op } from "./protocol";
 
@@ -16,6 +17,7 @@ const LIST: Record<string, Check> = {
   at: isNumber,
   name: isName(LIMITS.listName),
   shopping: isBoolean,
+  shopId: (v) => v === null || isId(v),
   pos: isNumber,
   deleted: isBoolean,
 };
@@ -45,7 +47,33 @@ const CHOICE: Record<string, Check> = {
   category: isCategory,
 };
 
-const CHECKS: Record<string, Record<string, Check>> = { list: LIST, item: ITEM, choice: CHOICE };
+const SHOP: Record<string, Check> = {
+  k: (v) => v === "shop",
+  id: isId,
+  at: isNumber,
+  name: isName(LIMITS.shopName),
+  order: (v) => Array.isArray(v) && v.length <= LIMITS.stopsPerShop && v.every(isStop),
+  deleted: isBoolean,
+};
+
+const PLACE: Record<string, Check> = {
+  k: (v) => v === "place",
+  id: (v) => {
+    if (typeof v !== "string") return false;
+    const slash = v.indexOf("/");
+    return isId(v.slice(0, slash)) && isTarget(v.slice(slash + 1));
+  },
+  at: isNumber,
+  aisle: isAisle,
+};
+
+const CHECKS: Record<string, Record<string, Check>> = {
+  list: LIST,
+  item: ITEM,
+  choice: CHOICE,
+  shop: SHOP,
+  place: PLACE,
+};
 
 /** Accepts only the known fields, so the service can't be used to store anything but lists. */
 export function isOp(value: unknown): value is Op {
@@ -57,6 +85,7 @@ export function isOp(value: unknown): value is Op {
     return false;
   }
   if (op.k === "choice") return op.category !== undefined;
+  if (op.k === "place") return op.aisle !== undefined;
   return (op.category === undefined) === (op.categorySource === undefined);
 }
 

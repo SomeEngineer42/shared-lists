@@ -6,11 +6,15 @@ export const LIMITS = {
   minQuantity: 0.01,
   maxQuantity: 9999,
   listName: 100,
+  shopName: 60,
+  aisle: 20,
+  /** Aisles and categories in the walking order of one shop. */
+  stopsPerShop: 120,
   groupName: 60,
   memberName: 40,
   /**
-   * Records stored in one group: items, lists and remembered categories, including deleted ones that
-   * are still kept for syncing.
+   * Records stored in one group: items, lists, remembered categories, stores and their aisles,
+   * including deleted ones that are still kept for syncing.
    */
   rowsPerGroup: 1000,
   membersPerGroup: 50,

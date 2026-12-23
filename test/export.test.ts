@@ -22,7 +22,14 @@ function unzip(data: Uint8Array): Record<string, string> {
   return files;
 }
 
-const list = (id: string, name: string): List => ({ id, name, shopping: true, pos: 1, deleted: false });
+const list = (id: string, name: string): List => ({
+  id,
+  name,
+  shopping: true,
+  shopId: "s1",
+  pos: 1,
+  deleted: false,
+});
 const item = (text: string, more: Partial<Item> = {}): Item => ({
   id: text,
   listId: "l1",
@@ -60,6 +67,8 @@ const home: ExportGroup = {
     ],
   ]),
   choices: { pasta: "pasta-grains" },
+  shops: [{ id: "s1", name: "Corner Market", order: ["aisle:7"], deleted: false }],
+  aisles: new Map([["s1", { "category:pasta-grains": "7", "item:battery": "Tills" }]]),
   server: { joined: 0, lastActive: 1000, changesToday: 3 },
 };
 const source = {

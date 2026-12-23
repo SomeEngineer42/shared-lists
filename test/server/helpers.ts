@@ -1,6 +1,7 @@
 import * as testing from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import type { Env } from "../../src/server/env";
+import { placeId, type Target } from "../../src/shared/layout";
 import {
   WS_PROTOCOL,
   WS_TOKEN_PREFIX,
@@ -143,4 +144,18 @@ export const itemOp = (itemId: string, listId: string, text = "Milk"): Op => ({
   listId,
   text,
   pos: 1,
+});
+
+export const shopOp = (shopId: string, name = "Corner Market"): Op => ({
+  k: "shop",
+  id: shopId,
+  at: Date.now(),
+  name,
+});
+
+export const placeOp = (shopId: string, target: Target, aisle: string): Op => ({
+  k: "place",
+  id: placeId(shopId, target),
+  at: Date.now(),
+  aisle,
 });

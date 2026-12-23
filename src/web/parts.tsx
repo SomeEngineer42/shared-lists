@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { GroupClient } from "./group-client";
 import { store } from "./store";
 
-export function Icon({ name }: { name: "back" | "people" | "plus" | "more" | "chevron" }) {
+export function Icon({ name }: { name: "back" | "people" | "plus" | "more" | "chevron" | "drag" }) {
   const paths = {
     back: "M15 5l-7 7 7 7",
     people:
@@ -11,6 +11,7 @@ export function Icon({ name }: { name: "back" | "people" | "plus" | "more" | "ch
     plus: "M12 5v14M5 12h14",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     chevron: "M9 6l6 6-6 6",
+    drag: "M5 9h14M5 15h14",
   };
   return (
     <svg class={`icon icon-${name}`} viewBox="0 0 24 24" aria-hidden="true">

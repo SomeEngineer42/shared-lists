@@ -9,6 +9,8 @@ What works today, on the web:
 - Live sync, offline changes that sync later, and undo for deletions
 - Automatic categories, quantities ("2 lb pasta") and notes. A category someone picks is remembered
   for that item name.
+- Stores with their aisles and walking order. A shopping list set to a store sorts itself the way
+  people walk it, and an aisle someone sets for a category or an item is remembered for the group.
 - Sign in with Google to see the same lists on every device, or start without an account and sign in
   later. Lists already on the device are kept.
 - Download everything the app holds about you, or delete your account, with or without signing in
@@ -65,6 +67,16 @@ case. Keep it in step with the code.
   signed in, and the person's membership of each group, but no lists. Using a list never touches it.
 - `src/shared` is used by both: the messages, the limits, how changes merge, and the category words.
 
+### Stores and aisles
+
+- The code calls a store a *shop*, because `store.ts` is where the app keeps its state.
+- `src/shared/layout.ts` works out the walking order. A shop only stores what people arranged by hand;
+  a new aisle goes next to the closest number, so nobody has to arrange every one.
+- Each aisle is a record of its own (`places`), so two people filling in a store don't overwrite each
+  other. The walking order is one field, and the last person to change it wins.
+- Groups made before this existed get the new tables the first time they are used (the constructor of
+  `Group`). A device whose copy has no shops fetches the whole group once.
+
 ### Export and deletion
 
 - The export is a zip file built on the device (`src/web/export.ts`): a CSV file for each list, and
@@ -84,7 +96,7 @@ case. Keep it in step with the code.
 - When an owner removes someone, `removeMember` first copies the lists into a new group with only that
   person in it. Its id is derived from the old group and member ids, and the same token opens it, so
   every device they have finds the same copy, even if the old group is gone by then.
-- A copy costs a written row for each list, item and remembered category, hence the daily limit.
+- A copy costs a written row for each list, item, remembered category, store and aisle, hence the daily limit.
 
 Things that are easy to break:
 
