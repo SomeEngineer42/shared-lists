@@ -81,6 +81,11 @@ export interface ItemOp {
   at: number;
   listId?: string;
   text?: string;
+  /**
+   * What someone typed or said, such as "2 lb pasta", sent instead of the text, amount and category
+   * by clients that can't work those out themselves. The server does it for them.
+   */
+  typed?: string;
   quantity?: number | null;
   unit?: string;
   note?: string;
@@ -130,6 +135,8 @@ export interface Member {
   id: string;
   name: string;
   role: Role;
+  /** A system such as Home Assistant rather than a person. It can use the lists and nothing else. */
+  automatic?: true;
 }
 
 /** A member's request to become an owner too, because the owners are away. */

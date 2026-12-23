@@ -437,6 +437,23 @@ try {
     assert.equal(await tablet.page.locator(".group").count(), 2);
   });
 
+  await step("Home Assistant shows as connected, not as a person, and can be disconnected", async () => {
+    const guide = ana.page.getByRole("link", { name: "See how to connect it" });
+    await guide.waitFor();
+    const [groupId, invite] = link.split("#")[1].split(".");
+    const joined = await fetch(`${URL}/api/groups/${groupId}/join`, {
+      method: "POST",
+      body: JSON.stringify({ invite, memberName: "Home Assistant", automatic: true }),
+    });
+    assert.equal(joined.status, 201);
+    await ana.page.getByRole("button", { name: "Home Assistant Connected" }).click();
+    await guide.waitFor({ state: "detached" });
+    await phone.page.getByRole("link", { name: "2 people" }).waitFor();
+    await ana.page.screenshot({ path: `${SHOTS}/20-home-assistant.png` });
+    await ana.page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+    await guide.waitFor();
+  });
+
   await step("Leaving a group on one device removes it on the others", async () => {
     await phone.page.getByRole("link", { name: "2 people" }).click();
     await phone.page.getByRole("button", { name: "Leave this group" }).click();

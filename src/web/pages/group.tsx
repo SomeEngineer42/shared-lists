@@ -50,6 +50,7 @@ export function GroupPage({ group }: { group: GroupClient }) {
                   {me && " (you)"}
                 </span>
                 {member.role === "owner" && <span class="role">Owner</span>}
+                {member.automatic && <span class="role">Connected</span>}
               </>
             );
             return (
@@ -67,6 +68,16 @@ export function GroupPage({ group }: { group: GroupClient }) {
           })}
         </ul>
       </section>
+
+      {!info.members.some((m) => m.automatic) && (
+        <section>
+          <h2>Home Assistant</h2>
+          <p>
+            If you run Home Assistant at home, it can show these lists on its dashboards and add to
+            them by voice. <a href={HOME_ASSISTANT_GUIDE}>See how to connect it</a>
+          </p>
+        </section>
+      )}
 
       {iAmOwner && (
         <section>
@@ -96,7 +107,7 @@ export function GroupPage({ group }: { group: GroupClient }) {
       )}
 
       <button type="button" class="button danger" onClick={() => setLeaving(true)}>
-        {info.members.length > 1 ? "Leave this group" : "Delete this group"}
+        {group.people.length > 1 ? "Leave this group" : "Delete this group"}
       </button>
 
       {selected && (
@@ -106,6 +117,9 @@ export function GroupPage({ group }: { group: GroupClient }) {
     </main>
   );
 }
+
+const HOME_ASSISTANT_GUIDE =
+  "https://github.com/SomeEngineer42/shared-lists/blob/main/docs/home-assistant.md";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -254,6 +268,34 @@ function InvitePanel(props: { group: GroupClient; canCancel: boolean; lists: num
 function MemberDialog(props: { group: GroupClient; member: Member; onClose: () => void }) {
   const { group, member, onClose } = props;
   const { busy, error, run } = useRequest();
+  const removeButton = (label: string) => (
+    <button
+      type="button"
+      class="button danger"
+      disabled={busy}
+      onClick={() =>
+        void run(async () => {
+          await api.remove(group.credentials, member.id);
+          onClose();
+        })
+      }
+    >
+      {label}
+    </button>
+  );
+  if (member.automatic) {
+    return (
+      <Dialog title={member.name} onClose={onClose}>
+        <p>
+          This is a Home Assistant system. Anyone who uses it can see and change the lists in this
+          group. If you disconnect it, it stops at once, the items it added stay here, and any
+          invite link stops working.
+        </p>
+        {removeButton("Disconnect")}
+        <ErrorText>{error}</ErrorText>
+      </Dialog>
+    );
+  }
   return (
     <Dialog title={member.name} onClose={onClose}>
       <p>
@@ -278,19 +320,7 @@ function MemberDialog(props: { group: GroupClient; member: Member; onClose: () =
         their own private copy of the lists as they are now. The items they added stay here. Any
         invite link stops working, so to bring them back, send a new one.
       </p>
-      <button
-        type="button"
-        class="button danger"
-        disabled={busy}
-        onClick={() =>
-          void run(async () => {
-            await api.remove(group.credentials, member.id);
-            onClose();
-          })
-        }
-      >
-        Remove from group
-      </button>
+      {removeButton("Remove from group")}
       <ErrorText>{error}</ErrorText>
     </Dialog>
   );
@@ -298,8 +328,8 @@ function MemberDialog(props: { group: GroupClient; member: Member; onClose: () =
 
 function LeaveDialog({ group, onClose }: { group: GroupClient; onClose: () => void }) {
   const { busy, error, run } = useRequest();
-  const { name, members } = group.snapshot!.group;
-  const others = members.filter((m) => m.id !== group.credentials.memberId);
+  const { name } = group.snapshot!.group;
+  const others = group.people.filter((m) => m.id !== group.credentials.memberId);
   const lastOwner = group.me?.role === "owner" && !others.some((m) => m.role === "owner");
   const gone = group.status === "gone";
   return (

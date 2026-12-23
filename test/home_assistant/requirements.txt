@@ -1,0 +1,5 @@
+# It brings the Home Assistant version that it is made for.
+pytest-homeassistant-custom-component==0.13.375
+# The version that Home Assistant 2026.10 uses. The package above needs it without saying so.
+habluetooth==7.1.2
+ruff==0.17.8

@@ -120,8 +120,7 @@ function DeleteDialog({ what, onClose }: { what: "account" | "data"; onClose: ()
     });
   }, []);
 
-  const others = (g: GroupClient) =>
-    g.snapshot?.group.members.filter((m) => m.id !== g.credentials.memberId) ?? [];
+  const others = (g: GroupClient) => g.people.filter((m) => m.id !== g.credentials.memberId);
   const alone = groups.filter((g) => others(g).length === 0);
   const shared = groups.filter((g) => others(g).length > 0);
   const handedOver = shared.filter(

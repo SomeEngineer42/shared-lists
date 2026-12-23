@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { CategoryId } from "../shared/categories";
+import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
 import {
   DELETED_LIFETIME,
   INACTIVE_AFTER,
@@ -25,6 +25,7 @@ import {
   type GroupInfo,
   type Invite,
   type Item,
+  type ItemOp,
   type List,
   type MemberData,
   type Op,
@@ -36,6 +37,7 @@ import {
   type Shop,
   type Takeover,
 } from "../shared/protocol";
+import { readRetyped } from "../shared/typed";
 import { isOp, parseMessage } from "../shared/validate";
 import { copyFor } from "./copies";
 import { randomToken, sameSecret, sha256 } from "./crypto";
@@ -73,7 +75,15 @@ interface State {
   copies?: { day: string; count: number };
 }
 
-type MemberRow = { id: string; name: string; role: Role; token: string; joined: number };
+type MemberRow = {
+  id: string;
+  name: string;
+  role: Role;
+  token: string;
+  joined: number;
+  /** 1 for a system such as Home Assistant, which never counts as a person in the group. */
+  automatic: number;
+};
 type ListRow = {
   id: string;
   name: string;
@@ -200,6 +210,10 @@ export class Group extends DurableObject<Env> {
         this.createShopTables();
       });
     }
+    // The same for groups made before Home Assistant could join.
+    if (this.exists() && !this.hasColumn("members", "automatic")) {
+      this.sql.exec("ALTER TABLE members ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   // ---- Requests from the worker ----
@@ -254,7 +268,7 @@ export class Group extends DurableObject<Env> {
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
       CREATE TABLE members (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
-        token TEXT NOT NULL, joined INTEGER NOT NULL
+        token TEXT NOT NULL, joined INTEGER NOT NULL, automatic INTEGER NOT NULL DEFAULT 0
       ) WITHOUT ROWID;
       CREATE TABLE lists (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, shopping INTEGER NOT NULL, pos REAL NOT NULL,
@@ -287,23 +301,24 @@ export class Group extends DurableObject<Env> {
 
   async preview(secret: string): Promise<Result<{ name: string; members: number }>> {
     if (!(await this.inviteWorks(secret))) return fail("invite-invalid");
-    return ok({ name: this.settings.name, members: this.members().length });
+    return ok({ name: this.settings.name, members: this.people().length });
   }
 
   async join(
     secret: string,
     memberName: string,
+    automatic = false,
   ): Promise<Result<{ memberId: string; token: string }>> {
     if (!(await this.inviteWorks(secret))) return fail("invite-invalid");
     if (this.members().length >= LIMITS.membersPerGroup) return fail("group-full");
-    const member = await this.addMember(memberName, "member");
+    const member = await this.addMember(memberName, "member", automatic);
     this.broadcastGroup();
     return ok(member);
   }
 
   async getInvite(token: string): Promise<Result<Invite>> {
     const me = await this.authenticate(token);
-    const settings = me && this.settings;
+    const settings = me && !me.automatic && this.settings;
     if (!settings || !(me.role === "owner" || settings.membersCanInvite)) return fail("forbidden");
     if (settings.invite && settings.invite.expires > Date.now()) return ok(settings.invite);
     const invite = { secret: randomToken(16), expires: Date.now() + INVITE_LIFETIME };
@@ -354,7 +369,9 @@ export class Group extends DurableObject<Env> {
   async promote(token: string, memberId: string): Promise<Result<null>> {
     const me = await this.authenticate(token);
     if (me?.role !== "owner") return fail("forbidden");
-    if (!this.member(memberId)) return fail("not-found");
+    const target = this.member(memberId);
+    if (!target) return fail("not-found");
+    if (target.automatic) return fail("bad-request");
     this.sql.exec("UPDATE members SET role = 'owner' WHERE id = ?", memberId);
     this.settleTakeover();
     this.broadcastGroup();
@@ -364,7 +381,7 @@ export class Group extends DurableObject<Env> {
   /** Asks to become an owner too. Works only while every owner is away. */
   async askToTakeOver(token: string): Promise<Result<null>> {
     const me = await this.authenticate(token);
-    if (me?.role !== "member") return fail("forbidden");
+    if (me?.role !== "member" || me.automatic) return fail("forbidden");
     if (!this.ownersAway()) return fail("owner-active");
     const settings = this.settings;
     // One request at a time. Everyone sees the one that is already there.
@@ -400,7 +417,7 @@ export class Group extends DurableObject<Env> {
     }
     if (target.id !== me.id) {
       try {
-        await this.copyListsFor(target);
+        if (!target.automatic) await this.copyListsFor(target);
       } catch (error) {
         // Removing someone has to work even when the copy doesn't.
         console.error("Copying lists for a removed member failed:", error);
@@ -412,7 +429,7 @@ export class Group extends DurableObject<Env> {
       if (now.role === "owner") return fail("forbidden");
     }
 
-    const remaining = this.members().filter((m) => m.id !== target.id);
+    const remaining = this.people().filter((m) => m.id !== target.id);
     if (remaining.length === 0) {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
@@ -433,7 +450,11 @@ export class Group extends DurableObject<Env> {
         this.settleTakeover();
       });
     }
-    for (const ws of this.ctx.getWebSockets(target.id)) ws.close(CLOSE.removed, "removed");
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.deserializeAttachment() === target.id) ws.close(CLOSE.removed, "removed");
+      // Nobody else is left but Home Assistant, which has nothing to show any more.
+      else if (remaining.length === 0) ws.close(CLOSE.noGroup, "deleted");
+    }
     if (remaining.length > 0) this.broadcastGroup();
     return ok(null);
   }
@@ -477,7 +498,9 @@ export class Group extends DurableObject<Env> {
    */
   async claim(offered: string, stored: string | null): Promise<"offered" | "stored" | null> {
     const kept = stored ? await this.authenticate(stored) : null;
-    const extra = await this.authenticate(offered);
+    const offering = await this.authenticate(offered);
+    // Home Assistant's membership is its own, and never becomes a person's.
+    const extra = offering?.automatic ? null : offering;
     // Read again, because they may have been removed while the other token was checked.
     const keep = kept && this.exists() ? this.member(kept.id) : undefined;
     if (!keep) return extra ? "offered" : null;
@@ -542,7 +565,7 @@ export class Group extends DurableObject<Env> {
     const url = new URL(request.url);
     // An automatic client, such as Home Assistant, is connected all the time. Only a person opening
     // the app counts as activity, and once a day is enough to record it.
-    if (url.searchParams.get("client") !== "automatic") {
+    if (!me.automatic && url.searchParams.get("client") !== "automatic") {
       const state = this.state;
       const now = Date.now();
       if (utcDay(state.active[me.id] ?? 0) !== utcDay(now)) {
@@ -563,7 +586,8 @@ export class Group extends DurableObject<Env> {
     if (window.count > LIMITS.messagesPerTenSeconds) return ws.close(CLOSE.tooFast, "too fast");
 
     const memberId = ws.deserializeAttachment() as string;
-    if (!this.exists() || !this.member(memberId)) return ws.close(CLOSE.removed, "removed");
+    const me = this.exists() ? this.member(memberId) : undefined;
+    if (!me) return ws.close(CLOSE.removed, "removed");
     const msg = typeof data === "string" ? parseMessage(data) : null;
     if (!msg) return ws.close(1008, "invalid message");
 
@@ -602,7 +626,7 @@ export class Group extends DurableObject<Env> {
       });
       if (saved > 0) {
         state.changes[memberId] = used + msg.ops.length;
-        state.active[memberId] = now;
+        if (!me.automatic) state.active[memberId] = now;
         this.state = state;
       }
     });
@@ -626,6 +650,8 @@ export class Group extends DurableObject<Env> {
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
     this.recent.delete(ws);
+    // Without an answer, some clients wait for one before they consider the connection closed.
+    ws.close();
   }
 
   /** Permanently removes what was deleted long enough ago. */
@@ -754,7 +780,7 @@ export class Group extends DurableObject<Env> {
     }
 
     const [found] = this.sql.exec<ItemRow>("SELECT * FROM items WHERE id = ?", op.id);
-    const row = mergeItem(found && toItem(found), op, at, memberId);
+    const row = mergeItem(found && toItem(found), this.readItem(op, found), at, memberId);
     if (!row) return null;
     if (!found) {
       if (this.sql.exec("SELECT 1 FROM lists WHERE id = ?", row.listId).toArray().length === 0) {
@@ -783,6 +809,22 @@ export class Group extends DurableObject<Env> {
       ++state.seq,
     );
     return { k: "item", row };
+  }
+
+  /** Works out what is missing from a change that only says what someone typed. */
+  private readItem({ typed, ...op }: ItemOp, found: ItemRow | undefined): ItemOp {
+    if (typed === undefined) return op;
+    const listId = found?.list_id ?? op.listId ?? "";
+    const [list] = this.sql.exec<ListRow>("SELECT * FROM lists WHERE id = ?", listId);
+    // On other lists a number is just part of the text: "2 calls to make".
+    if (!list?.shopping) return { ...op, text: typed };
+    const amount = readRetyped(typed, found?.unit ?? "");
+    const [choice] = this.sql.exec<ChoiceRow>(
+      "SELECT * FROM choices WHERE id = ?",
+      choiceKey(amount.text),
+    );
+    const category = choice?.category ?? guessCategory(amount.text);
+    return { ...op, ...amount, category, categorySource: "auto" };
   }
 
   private hello(memberId: string, since: number): ServerMessage {
@@ -822,20 +864,27 @@ export class Group extends DurableObject<Env> {
     return { ...base, full, ...all };
   }
 
-  private async addMember(name: string, role: Role): Promise<{ memberId: string; token: string }> {
+  private async addMember(
+    name: string,
+    role: Role,
+    automatic = false,
+  ): Promise<{ memberId: string; token: string }> {
     const memberId = randomToken(9);
     const secret = randomToken(24);
     this.sql.exec(
-      "INSERT INTO members (id, name, role, token, joined) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO members (id, name, role, token, joined, automatic) VALUES (?, ?, ?, ?, ?, ?)",
       memberId,
       name,
       role,
       await sha256(secret),
       Date.now(),
+      automatic ? 1 : 0,
     );
-    const state = this.state;
-    state.active[memberId] = Date.now();
-    this.state = state;
+    if (!automatic) {
+      const state = this.state;
+      state.active[memberId] = Date.now();
+      this.state = state;
+    }
     return { memberId, token: `${memberId}.${secret}` };
   }
 
@@ -867,12 +916,24 @@ export class Group extends DurableObject<Env> {
     );
   }
 
+  private hasColumn(table: string, name: string): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", table, name).toArray()
+        .length > 0
+    );
+  }
+
   private member(id: string): MemberRow | undefined {
     return this.sql.exec<MemberRow>("SELECT * FROM members WHERE id = ?", id).toArray()[0];
   }
 
   private members(): MemberRow[] {
     return this.sql.exec<MemberRow>("SELECT * FROM members ORDER BY joined, id").toArray();
+  }
+
+  /** The members who are people, which leaves out Home Assistant. */
+  private people(): MemberRow[] {
+    return this.members().filter((m) => !m.automatic);
   }
 
   private ownersAway(): boolean {
@@ -897,7 +958,12 @@ export class Group extends DurableObject<Env> {
 
   private groupInfo(): GroupInfo {
     const { name, membersCanInvite, copyOf, takeover } = this.settings;
-    const members = this.members().map(({ id, name, role }) => ({ id, name, role }));
+    const members = this.members().map(({ id, name, role, automatic }) => ({
+      id,
+      name,
+      role,
+      ...(automatic && { automatic: true as const }),
+    }));
     return {
       name,
       membersCanInvite,

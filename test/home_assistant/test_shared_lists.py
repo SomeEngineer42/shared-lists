@@ -1,0 +1,322 @@
+"""The integration in Home Assistant, connected to a local copy of the service."""
+
+import asyncio
+from collections.abc import Callable
+import time
+from typing import Any
+
+import pytest
+
+from custom_components.shared_lists import api
+from custom_components.shared_lists.const import DOMAIN
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+
+GROCERIES = "todo.groceries"
+LIST = "list-groceries"
+
+
+async def until(check: Callable[[], Any], seconds: float = 15) -> None:
+    """Wait for something that happens in the background."""
+    async with asyncio.timeout(seconds):
+        while not check():
+            await asyncio.sleep(0.02)
+
+
+async def submit(hass: HomeAssistant, link: str) -> dict[str, Any]:
+    """Fill in the form for a new connection."""
+    form = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert form["type"] is FlowResultType.FORM
+    return await hass.config_entries.flow.async_configure(form["flow_id"], {"link": link})
+
+
+async def connect(hass: HomeAssistant, person: Any) -> ConfigEntry:
+    """Connect a group and wait until it is set up."""
+    result = await submit(hass, await person.link())
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    entry = result["result"]
+    await until(lambda: entry.state is ConfigEntryState.LOADED)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def act(hass: HomeAssistant, action: str, entity: str = GROCERIES, **data: Any) -> Any:
+    """Run a to-do list action."""
+    return await hass.services.async_call(
+        "todo",
+        action,
+        data,
+        target={"entity_id": entity},
+        blocking=True,
+        return_response=action == "get_items",
+    )
+
+
+async def shown(hass: HomeAssistant, entity: str = GROCERIES) -> list[dict[str, Any]]:
+    """Return every item that Home Assistant shows."""
+    status = ["needs_action", "completed"]
+    return (await act(hass, "get_items", entity, status=status))[entity]["items"]
+
+
+def state(hass: HomeAssistant, entity: str = GROCERIES) -> str | None:
+    """Return the number of open items."""
+    found = hass.states.get(entity)
+    return found and found.state
+
+
+@pytest.fixture
+async def ana(people: Any) -> Any:
+    """Someone with a group that has a shopping list."""
+    person = await people()
+    await person.add_list(LIST, "Groceries")
+    return person
+
+
+async def test_shows_lists_and_follows_changes(hass: HomeAssistant, ana: Any) -> None:
+    """Items appear, change and go as people use the app."""
+    item = {"k": "item", "id": "item-pasta1", "listId": LIST, "text": "Pasta", "pos": 2}
+    await ana.push({**item, "quantity": 2.5, "unit": "lb", "note": "The curly one"})
+    await ana.push({"k": "item", "id": "item-milk01", "listId": LIST, "text": "Milk", "pos": 1})
+    entry = await connect(hass, ana)
+    assert entry.title == "Home"
+    assert hass.states.get(GROCERIES).name == "Groceries"
+    assert await shown(hass) == [
+        {"uid": "item-milk01", "summary": "Milk", "status": "needs_action"},
+        {
+            "uid": "item-pasta1",
+            "summary": "2.5 lb Pasta",
+            "status": "needs_action",
+            "description": "The curly one",
+        },
+    ]
+
+    await ana.push({"k": "item", "id": "item-milk01", "done": True})
+    await until(lambda: state(hass) == "1")
+    await ana.push({"k": "item", "id": "item-pasta1", "deleted": True})
+    await until(lambda: state(hass) == "0")
+
+    await ana.add_list("list-hardware", "Hardware")
+    await until(lambda: state(hass, "todo.hardware") == "0")
+    await ana.push({"k": "list", "id": LIST, "name": "Food"})
+    await until(lambda: hass.states.get(GROCERIES).name == "Food")
+    await ana.push({"k": "list", "id": LIST, "deleted": True})
+    await until(lambda: hass.states.get(GROCERIES) is None)
+    await ana.push({"k": "list", "id": LIST, "deleted": False})
+    await until(lambda: hass.states.async_entity_ids_count("todo") == 2)
+
+
+async def test_changes_from_home_assistant(hass: HomeAssistant, ana: Any) -> None:
+    """Whatever is done in Home Assistant reaches the app."""
+    await connect(hass, ana)
+    await act(hass, "add_item", item="2 lb pasta", description="The curly one")
+    # Confirmed and shown by the time the action is done.
+    assert state(hass) == "1"
+    pasta = (await ana.items())["Pasta"]
+    assert (pasta["quantity"], pasta["unit"], pasta["category"]) == (2, "lb", "pasta-grains")
+    assert pasta["note"] == "The curly one"
+    members = {m["id"]: m for m in (await ana.hello())["group"]["members"]}
+    assert members[pasta["by"]] == {
+        "id": pasta["by"],
+        "name": "Home Assistant",
+        "role": "member",
+        "automatic": True,
+    }
+
+    await act(hass, "update_item", item="2 lb Pasta", status="completed")
+    assert (await ana.items())["Pasta"] == {**pasta, "done": True}
+    await act(hass, "update_item", item="2 lb Pasta", rename="3 lb penne", description=None)
+    penne = (await ana.items())["Penne"]
+    assert penne == {**pasta, "text": "Penne", "quantity": 3, "note": "", "done": True}
+
+    await act(hass, "add_item", item="Eggs")
+    assert [item["summary"] for item in await shown(hass)] == ["3 lb Penne", "Eggs"]
+    await act(hass, "remove_completed_items")
+    assert list(await ana.items()) == ["Eggs"]
+    await act(hass, "remove_item", item="Eggs")
+    assert await ana.items() == {}
+
+
+async def test_many_at_once(hass: HomeAssistant, ana: Any) -> None:
+    """Changes made while others are on their way are sent together, and none is lost."""
+    await connect(hass, ana)
+    names = [f"Thing {n}" for n in range(100, 170)]
+    await asyncio.gather(*(act(hass, "add_item", item=name) for name in names))
+    assert sorted(await ana.items()) == names
+    await act(hass, "remove_item", item=names)
+    assert await ana.items() == {}
+
+
+async def test_refused_changes(hass: HomeAssistant, ana: Any) -> None:
+    """Someone who does something that isn't possible is told so, and nothing else suffers."""
+    await connect(hass, ana)
+    too_long, fine = await asyncio.gather(
+        act(hass, "add_item", item="x" * 300),
+        act(hass, "add_item", item="Milk"),
+        return_exceptions=True,
+    )
+    assert isinstance(too_long, HomeAssistantError)
+    assert too_long.translation_key == "change_refused"
+    assert fine is None
+    assert list(await ana.items()) == ["Milk"]
+
+
+async def test_daily_limit(hass: HomeAssistant, ana: Any) -> None:
+    """After too many changes in a day, Home Assistant says so. People can go on."""
+    await connect(hass, ana)
+    for start in range(0, 200, 50):
+        await asyncio.gather(
+            *(act(hass, "add_item", item=f"Thing {n}") for n in range(start, start + 50))
+        )
+    for _ in range(2):
+        with pytest.raises(HomeAssistantError) as error:
+            await act(hass, "add_item", item="One more")
+        assert error.value.translation_key == "daily_limit"
+    await ana.push({"k": "item", "id": "item-milk01", "listId": LIST, "text": "Milk"})
+    await until(lambda: state(hass) == "201")
+
+
+@pytest.mark.parametrize(
+    ("link", "error"),
+    [
+        ("milk", "invalid_link"),
+        ("http://[bad/join#abc.def", "invalid_link"),
+        ("https://lists.example/g/123", "invalid_link"),
+        ("{link}x", "invite_invalid"),
+        ("{url}/join#abc.def", "invite_invalid"),
+        ("http://127.0.0.1:1/join#abc.def", "cannot_connect"),
+    ],
+)
+async def test_bad_links(
+    hass: HomeAssistant, ana: Any, service: Any, link: str, error: str
+) -> None:
+    """A link that doesn't work gets an explanation, and can be corrected."""
+    good = await ana.link()
+    result = await submit(hass, link.format(link=good, url=service.url))
+    assert result["errors"] == {"link": error}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"link": f"  {good}\n"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_same_group_twice(hass: HomeAssistant, ana: Any, people: Any) -> None:
+    """A group is connected once. Another one can be connected next to it."""
+    await connect(hass, ana)
+    result = await submit(hass, await ana.link())
+    assert result["reason"] == "already_configured"
+    assert len((await ana.hello())["group"]["members"]) == 2
+
+    other = await people("Cabin")
+    await other.add_list(LIST, "Groceries")
+    assert (await connect(hass, other)).title == "Cabin"
+    assert hass.states.async_entity_ids_count("todo") == 2
+
+
+async def test_removed_in_home_assistant(hass: HomeAssistant, ana: Any) -> None:
+    """Deleting the connection leaves the group."""
+    entry = await connect(hass, ana)
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert [m["name"] for m in (await ana.hello())["group"]["members"]] == ["Ana"]
+
+
+async def test_disconnected_in_the_app(hass: HomeAssistant, ana: Any, people: Any) -> None:
+    """Home Assistant asks for a new link, and continues with the same entities."""
+    entry = await connect(hass, ana)
+    await ana.disconnect_home_assistant()
+    await until(lambda: entry.state is ConfigEntryState.SETUP_ERROR)
+    assert state(hass) == "unavailable"
+    await until(lambda: hass.config_entries.flow.async_progress())
+    (flow,) = hass.config_entries.flow.async_progress()
+
+    other = await people("Cabin")
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"link": await other.link()}
+    )
+    assert result["errors"] == {"link": "other_group"}
+    result = await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"link": await ana.link()}
+    )
+    assert result["reason"] == "reauth_successful"
+    await until(lambda: state(hass) == "0")
+
+
+async def test_group_deleted(hass: HomeAssistant, ana: Any) -> None:
+    """Nothing can be done about a group that no longer exists, so nothing is asked."""
+    entry = await connect(hass, ana)
+    await ana.leave()
+    await until(lambda: entry.state is ConfigEntryState.SETUP_ERROR)
+    assert entry.error_reason_translation_key == "group_gone"
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_outage(hass: HomeAssistant, ana: Any, service: Any) -> None:
+    """The lists come back by themselves, with what changed in the meantime."""
+    entry = await connect(hass, ana)
+    service.stop()
+    await until(lambda: state(hass) == "unavailable")
+    with pytest.raises(api.CannotConnect):
+        await entry.runtime_data.change({"k": "list", "id": LIST, "name": "Lost"})
+    await asyncio.to_thread(service.start)
+    await ana.push({"k": "item", "id": "item-milk01", "listId": LIST, "text": "Milk"})
+    await until(lambda: state(hass) == "1", 30)
+    assert hass.states.get(GROCERIES).name == "Groceries"
+
+
+async def test_starts_without_service(hass: HomeAssistant, ana: Any, service: Any) -> None:
+    """Home Assistant keeps trying if the service is away when it starts."""
+    entry = await connect(hass, ana)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    service.stop()
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    await asyncio.to_thread(service.start)
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_unconfirmed_change_is_sent_again(
+    hass: HomeAssistant, ana: Any, service: Any
+) -> None:
+    """A connection that breaks at the wrong moment loses nothing and adds nothing twice."""
+    entry = await connect(hass, ana)
+    group = entry.runtime_data
+    confirm, group._confirm = group._confirm, lambda message: None
+    adding = hass.async_create_task(act(hass, "add_item", item="Milk"))
+    await until(lambda: state(hass) == "1")
+    assert not adding.done()
+    group._confirm = confirm
+    service.stop()
+    await asyncio.to_thread(service.start)
+    await adding
+    assert [item["text"] for item in (await ana.hello())["items"]] == ["Milk"]
+
+
+@pytest.mark.parametrize("pace", ["batch", "open"])
+async def test_slowed_down(
+    hass: HomeAssistant, ana: Any, service: Any, pace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Home Assistant does what the service asks when it is busy, and everything still works."""
+    monkeypatch.setattr(api, "HANG_UP_AFTER", 0.2)
+    service.stop()
+    await asyncio.to_thread(service.start, pace)
+    try:
+        entry = await connect(hass, ana)
+        group = entry.runtime_data
+        if pace == "open":
+            await until(lambda: group._ws is None)
+            assert state(hass) == "0"
+        else:
+            group._pace["ms"] = 1500
+        await act(hass, "add_item", item="Milk")
+        began = time.monotonic()
+        await asyncio.gather(*(act(hass, "add_item", item=name) for name in ("Eggs", "Rice")))
+        if pace == "batch":
+            assert time.monotonic() - began > 1
+        assert sorted(await ana.items()) == ["Eggs", "Milk", "Rice"]
+        assert state(hass) == "3"
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        service.stop()
+        await asyncio.to_thread(service.start)

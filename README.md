@@ -15,9 +15,11 @@ What works today, on the web:
   later. Lists already on the device are kept.
 - Download everything the app holds about you, or delete your account, with or without signing in
 - Someone removed from a group keeps a private copy of its lists
+- Home Assistant shows the lists as to-do lists, so they work with its dashboards, voice commands and
+  automations. [How to connect it](docs/home-assistant.md)
 - Owners and members: only owners invite unless they allow members to, and only owners remove people
 
-Not built yet: Sign in with Apple, the Android and iPhone apps, and Home Assistant.
+Not built yet: Sign in with Apple, and the Android and iPhone apps.
 Without an account, clearing the browser's data loses access to the lists on that device.
 
 ## Run it
@@ -30,6 +32,14 @@ npm start        # http://localhost:8787
 npm run check    # types
 npm test         # server, sync, categories and quantities
 npm run e2e      # two people using the app in Chrome
+```
+
+The tests for Home Assistant need Python 3.14. They run it against a local copy of the service:
+
+```sh
+npm run build
+pip install -r test/home_assistant/requirements.txt
+pytest -n 3
 ```
 
 ## Put it online
@@ -97,6 +107,20 @@ case. Keep it in step with the code.
   person in it. Its id is derived from the old group and member ids, and the same token opens it, so
   every device they have finds the same copy, even if the old group is gone by then.
 - A copy costs a written row for each list, item, remembered category, store and aisle, hence the daily limit.
+
+### Home Assistant
+
+- `custom_components/shared_lists` is the integration. It has to be there, next to `hacs.json`, for
+  Home Assistant's Marketplace to find it. `api.py` talks to the service and knows nothing about Home
+  Assistant, and `todo.py` shows each list.
+- It joins with an invite link like a person does, but with `automatic: true`. Such a member can use
+  the lists and nothing else, and never counts as a person in the group.
+- It sends what someone typed or said as `typed`, and the server finds the amount and the category
+  (`readItem` in `group.ts`), so those rules exist only once.
+- It stays connected. Pings and sleeping groups cost nothing, so one costs a few requests a day.
+- **To publish a new version**, raise `version` in `manifest.json` and make a GitHub release with that
+  version as its tag. Home Assistant offers people the latest release, not every change to this
+  repository. An installed version may be old, so the server has to keep understanding it.
 
 Things that are easy to break:
 

@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect a group",
+        "description": "In the Shared lists app, open the group, select **Get an invite link**, then **Copy link**. Paste the link here. Every list in the group becomes a to-do list in Home Assistant.",
+        "data": { "link": "Invite link" },
+        "data_description": {
+          "link": "It has /join# in the middle. Home Assistant joins the group with it, and stays connected after the link expires."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect {group} again",
+        "description": "Home Assistant was disconnected from {group} in the app. To connect it again, get a new invite link for {group} and paste it here.",
+        "data": { "link": "Invite link" },
+        "data_description": { "link": "The link has to be for the same group." }
+      }
+    },
+    "error": {
+      "cannot_connect": "The service isn't answering. Check that Home Assistant is online and try again.",
+      "group_full": "This group is full.",
+      "invalid_link": "That isn't an invite link. It should look like https://…/join#…",
+      "invite_invalid": "This invite link has expired or was cancelled. Get a new one.",
+      "other_group": "This link is for another group.",
+      "too_many_requests": "That was a lot at once. Wait a minute and try again."
+    },
+    "abort": {
+      "already_configured": "This group is already connected.",
+      "reauth_successful": "The group is connected again."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": { "message": "The lists can't be reached right now, so nothing was changed. Try again in a moment." },
+    "change_refused": { "message": "The list didn't accept that. The text may be too long, or the list may have been deleted." },
+    "daily_limit": { "message": "Home Assistant has made today's limit of 200 changes to this group. It can make changes again after midnight UTC." },
+    "group_full_of_items": { "message": "This group is full. Delete some items or lists to make room." },
+    "group_gone": { "message": "This group no longer exists. Remove it from Home Assistant." },
+    "item_gone": { "message": "That item was deleted in the meantime." },
+    "removed": { "message": "Home Assistant was disconnected from this group in the app." }
+  }
+}
