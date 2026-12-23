@@ -74,6 +74,9 @@ export const api = {
     { groupId, token }: Credentials,
     patch: { name?: string; membersCanInvite?: boolean },
   ) => request<null>("PATCH", `/groups/${groupId}`, { token, body: patch }),
+  /** The private copy someone got when they were removed, or null if there is none. */
+  findCopy: ({ groupId, token }: Credentials) =>
+    request<Credentials | null>("GET", `/groups/${groupId}/copy`, { token }),
   exportMe: ({ groupId, token }: Credentials) =>
     request<MemberData>("GET", `/groups/${groupId}/me`, { token }),
   makeOwner: ({ groupId, token }: Credentials, memberId: string) =>

@@ -219,8 +219,9 @@ function MemberDialog(props: { group: GroupClient; member: Member; onClose: () =
         Make an owner
       </button>
       <p>
-        If you remove {member.name}, they lose access at once and the lists are deleted from their
-        device. The items they added stay. Any invite link stops working.
+        If you remove {member.name}, they lose access at once and stop seeing changes. They keep
+        their own private copy of the lists as they are now. The items they added stay here. Any
+        invite link stops working, so to bring them back, send a new one.
       </p>
       <button
         type="button"

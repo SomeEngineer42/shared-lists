@@ -53,6 +53,8 @@ export function JoinPage({ groupId, invite }: { groupId: string; invite: string 
             const credentials = await api.join(groupId, invite, name.trim());
             storage.setMyName(name.trim());
             store.addGroup(credentials);
+            // If it fails, the copy just stays, and can be deleted by hand.
+            void store.dropUnusedCopy(groupId).catch(() => {});
             go(links.home, { replace: true });
           });
         }}

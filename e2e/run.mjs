@@ -2,7 +2,7 @@
 // Set CHROME to the path of a Chrome or Chromium if it isn't in the usual place.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,11 +40,17 @@ const google = createServer(async (request, response) => {
   response.end(JSON.stringify({ id_token: token }));
 }).listen(GOOGLE_PORT);
 
+// Everyone in this test has the same address, so the limit per address would get in the way.
+const CONFIG = "wrangler.e2e.jsonc";
+const config = readFileSync("wrangler.jsonc", "utf8");
+assert.match(config, /"limit": 120,/);
+writeFileSync(CONFIG, config.replace('"limit": 120,', '"limit": 10000,'));
+
 const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
 const server = spawn(
   "npx",
   [
-    ...["wrangler", "dev", "--port", PORT, "--persist-to", data],
+    ...["wrangler", "dev", "--config", CONFIG, "--port", PORT, "--persist-to", data],
     "--show-interactive-dev-session=false",
     ...["--var", "GOOGLE_CLIENT_ID:e2e-client", "GOOGLE_CLIENT_SECRET:e2e-secret"],
     `GOOGLE_TEST_SERVER:http://localhost:${GOOGLE_PORT}`,
@@ -199,17 +205,68 @@ try {
     await second.close();
   });
 
-  await step("A removed person loses the lists at once", async () => {
+  const removeBen = async () => {
     await ana.page.goto(URL);
     await ana.page.getByRole("link", { name: "2 people" }).click();
     await ana.page.getByRole("button", { name: "Ben" }).click();
+    await ana.page.screenshot({ path: `${SHOTS}/17-remove.png` });
     await ana.page.getByRole("button", { name: "Remove from group" }).click();
-    await ben.page.getByText("You’re no longer in Home").waitFor();
-    const left = await ben.page.evaluate(() => Object.keys(localStorage));
-    assert.deepEqual(left.sort(), ["groups", "my-name"]);
+    await ana.page.locator(".members").getByText("Ben").waitFor({ state: "detached" });
+  };
+  const comeBack = async () => {
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    await ben.page.goto(await ana.page.getByLabel("Invite link").inputValue());
+    await ben.page.getByRole("button", { name: "Join" }).click();
+    await ben.page.getByRole("link", { name: "2 people" }).waitFor();
+  };
+  const groupsOf = (page) => page.locator(".group h2").allTextContents();
+
+  await step("A removed person loses access at once and keeps a private copy", async () => {
+    await ben.page.goto(URL);
+    await ben.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Coffee").waitFor();
+    await removeBen();
+    await ben.page.getByText("You were removed from Home").waitFor();
+    // The list that was open stays open, now from the copy.
+    await item(ben.page, "Coffee").waitFor();
+    await ben.page.getByRole("link", { name: "My lists" }).click();
+    await ben.page.getByRole("heading", { name: "Home (copy)" }).waitFor();
+    await ben.page.screenshot({ path: `${SHOTS}/18-copy.png` });
+    assert.deepEqual(await groupsOf(ben.page), ["Home (copy)"]);
     const late = await person();
     await late.page.goto(link);
     await late.page.getByText("expired or was cancelled").waitFor();
+  });
+
+  await step("Coming back replaces a copy that wasn't used", async () => {
+    await comeBack();
+    await ben.page.getByRole("heading", { name: "Home (copy)" }).waitFor({ state: "detached" });
+    assert.deepEqual(await groupsOf(ben.page), ["Home"]);
+  });
+
+  await step("Changes made offline before the removal end up in the copy, which then stays", async () => {
+    await ben.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Coffee").waitFor();
+    await ben.context.setOffline(true);
+    await add(ben.page, "Honey");
+    await removeBen();
+    await ben.context.setOffline(false);
+    await ben.page.getByText("You were removed from Home").waitFor();
+    await item(ben.page, "Honey").waitFor();
+    await ana.page.getByRole("link", { name: "My lists" }).click();
+    await ana.page.getByRole("link", { name: "Shopping" }).click();
+    await item(ana.page, "Coffee").waitFor();
+    assert.equal(await item(ana.page, "Honey").count(), 0);
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await comeBack();
+    await ben.page.waitForTimeout(500);
+    assert.deepEqual((await groupsOf(ben.page)).sort(), ["Home", "Home (copy)"]);
+    await ben.page.reload();
+    await ben.page.locator(".group", { hasText: "Home (copy)" }).getByRole("link", { name: "Shopping" }).click();
+    await item(ben.page, "Honey").waitFor();
+    // The rest of the test expects Ana to be alone.
+    await removeBen();
   });
 
   const signIn = (page) => page.getByRole("link", { name: "Continue with Google" }).click();
@@ -293,6 +350,37 @@ try {
     await laptop.page.getByRole("link", { name: "Shopping" }).waitFor();
     await laptop.page.waitForTimeout(500);
     assert.equal(await laptop.page.locator(".group").count(), 1);
+  });
+
+  await step("Someone removed while using two devices has one copy on both", async () => {
+    await ana.page.goto(URL);
+    await ana.page.getByRole("link", { name: "Share" }).click();
+    await ana.page.getByRole("button", { name: "Get an invite link" }).click();
+    await phone.page.goto(await ana.page.getByLabel("Invite link").inputValue());
+    await phone.page.getByRole("button", { name: "Join" }).click();
+    await phone.page.getByRole("link", { name: "2 people" }).waitFor();
+    await laptop.page.goto(URL);
+    await laptop.page.locator(".group", { hasText: "2 people" }).getByRole("link", { name: "Shopping" }).click();
+    await item(laptop.page, "Coffee").waitFor();
+    await laptop.context.setOffline(true);
+    await add(laptop.page, "Tea");
+    await ana.page.getByRole("button", { name: "Cy" }).click();
+    await ana.page.getByRole("button", { name: "Remove from group" }).click();
+    const copy = phone.page.locator(".group", { hasText: "Home (copy)" });
+    await copy.waitFor();
+    await laptop.context.setOffline(false);
+    await copy.getByRole("link", { name: "Shopping" }).click();
+    await item(phone.page, "Tea").waitFor();
+    await item(laptop.page, "Tea").waitFor();
+    for (const { page } of [phone, laptop]) {
+      await page.goto(URL);
+      await page.getByRole("heading", { name: "Home (copy)" }).waitFor();
+      assert.deepEqual((await groupsOf(page)).sort(), ["Home", "Home (copy)"]);
+    }
+    await copy.getByRole("link", { name: "Share" }).click();
+    await phone.page.getByRole("button", { name: "Delete this group" }).click();
+    await phone.page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await laptop.page.getByRole("heading", { name: "Home (copy)" }).waitFor({ state: "detached" });
   });
 
   await step("Signing out clears the device, and signing in brings the lists back", async () => {
@@ -406,5 +494,6 @@ try {
   await browser?.close();
   google.close();
   process.kill(-server.pid);
+  rmSync(CONFIG);
   rmSync(data, { recursive: true, force: true });
 }

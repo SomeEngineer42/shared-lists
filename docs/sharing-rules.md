@@ -1,0 +1,123 @@
+# Sharing rules: what happens when…
+
+A quick reference for what the app does today. A **group** (such as "Home") holds one or more lists,
+and people are members of the group. Things that aren't built yet are [at the end](#not-built-yet).
+
+## Who can do what
+
+| | Owner | Member |
+|---|---|---|
+| Add, edit, tick off and delete items and lists | Yes | Yes |
+| Invite people | Yes | Only if an owner turns on "Members can invite people" |
+| Rename the group, change its settings, cancel an invite link | Yes | No |
+| Remove a member | Yes | No |
+| Make a member an owner | Yes | No |
+| Remove another owner, or make them a member again | No | No |
+| Leave | Yes | Yes |
+
+A group can have **several owners**, and always has at least one. Whoever creates it is the first.
+
+## Someone is removed
+
+Only an owner can do this, and only to a member.
+
+| Case | What happens |
+|---|---|
+| A member is removed | They lose access at once. They get a **private copy** of the lists as they were, named "Home (copy)", which only they can see and which they own. The items they added also stay in the group, without their name. The invite link stops working. |
+| The group changes after that | The copy doesn't change, and changes to the copy don't reach the group. |
+| They have several devices | Each device with the same account shows the same single copy. |
+| They were offline when it happened | They see the old lists until they reconnect, and then the copy. Changes they made offline go into the copy, not the group. |
+| The group has no lists | There is nothing to copy, so they get none. |
+| More than 10 people are removed from one group in a day | From the 11th, people are removed without a copy. This limits what the service has to store. |
+| The copy can't be made because of a fault | The person is still removed, without a copy. |
+| The group is deleted later | They keep the copy. |
+
+## Someone removed is added back
+
+Useful after a removal by accident. An owner sends a new invite link, because the old one stopped
+working.
+
+| Case | What happens |
+|---|---|
+| They didn't change the copy | The copy is deleted when they join, and they just have the group again. |
+| They changed the copy, or shared it | They have both. Nothing is merged, so they move what they need and delete the copy themselves. |
+| The copy hadn't loaded yet on the device they join with | They have both. |
+| What they were before | They come back as a new member: they count as the newest one, and the items they added earlier don't show their name. |
+| They open the new link before their device has noticed the removal | They see their lists instead of the invite. Opening the link again works. |
+| They are removed again | They get a new copy. |
+
+## Someone leaves
+
+| Case | What happens |
+|---|---|
+| A member, or one of several owners, leaves | The lists stay for the others and disappear from all of that person's devices. They get no copy, because they chose to go. They can download their data first. |
+| The only owner leaves | One member becomes the owner: the one who has been in the group longest among those who used it in the last 60 days. If nobody did, the one who has been in it longest. The app says this first and suggests choosing someone. |
+| The last person leaves | The group and its lists are deleted for good. |
+| The leaver had changes that weren't sent yet | Those are lost. |
+| They want to come back | They need a new invite link. |
+
+## Someone deletes their account
+
+| Case | What happens |
+|---|---|
+| Groups only they are in | Deleted for good. |
+| Shared groups | The same as leaving. Items they added stay, without their name. |
+| They were the only owner | The same as the only owner leaving: **one** member takes over, who can then make others owners. |
+| They had a copy from being removed somewhere | Deleted too, even if they never opened it. |
+| Their other devices | Signed out, and the lists are removed the next time each one connects. |
+| It fails halfway | The account stays with the groups that are left. Trying again finishes it. |
+| They sign in with the same Google account later | They start with a new, empty account. |
+| They never had an account | "Delete my data" does the same for the groups on that device. |
+
+## An owner isn't around
+
+| Case | What happens |
+|---|---|
+| An owner stops using the app | They stay an owner, and nothing changes. Any other owner can do everything they could, except remove them. |
+| The only owner stops using the app | Everyone can keep using the lists, but nobody can remove people or change settings, and members can invite only if that was already turned on. See [not built yet](#not-built-yet). |
+
+## Invite links
+
+| Case | What happens |
+|---|---|
+| How long a link works | 7 days, for anyone who has it, any number of times. A group has one link at a time. |
+| What ends it early | An owner cancels it, anyone leaves or is removed, or "Members can invite people" is turned off. |
+| The group is full | 50 people is the limit. The link says the group is full. |
+| Someone already in the group opens it | They go to their lists. |
+
+## Accounts and devices
+
+| Case | What happens |
+|---|---|
+| Someone without an account loses their device or clears the browser | They lose access. They still show as a member until an owner removes them, and can join again by link. |
+| They were the only person in the group | Nobody can open those lists again. |
+| Someone joined on two devices without an account | They show up twice. Signing in on both makes them one person, an owner if either was. |
+| Someone signs in on a device that already has lists | Those lists are added to the account. |
+| Someone signs out | The lists disappear from that device only. Changes that weren't sent yet are lost. |
+| A device isn't used for a year | It has to sign in again. The lists on it stay. |
+
+## Two people change things at once
+
+| Case | What happens |
+|---|---|
+| Two people change different things about an item, such as its name and its quantity | Both changes are kept. |
+| Two people change the same thing | The later change wins, by when it was made, not when it arrived. |
+| One deletes an item and another edits it | It stays deleted. |
+| Someone deletes an item or list by mistake | Undo is offered for 7 seconds. After that it can't be brought back in the app. |
+| A device is offline for a long time | Its changes are sent when it returns, except changes to items that were deleted more than 30 days before. |
+
+## Limits
+
+| Limit | What happens there |
+|---|---|
+| 1,000 items, lists and remembered categories in a group | New ones are refused. Deleting some makes room, but only 30 days later. |
+| 200 changes per person per group per day | More changes stay on the device and are sent within half an hour after midnight UTC. |
+| 50 groups in an account | More groups stay on the device they were joined on. |
+
+## Not built yet
+
+- **Taking over from an absent owner.** The plan proposes that after 60 days without any active owner, a
+  member can ask to take over, and becomes an owner too unless an owner declines within 14 days.
+- **Merging a changed copy** back into the group after someone is added back.
+- **Bringing back deleted items** after the 7 seconds.
+- **Cleaning up groups nobody can open** any more.

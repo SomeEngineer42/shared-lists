@@ -1,12 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { splitAmount } from "../shared/amounts";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
-import type { AccountAnswer, Credentials, Item, List } from "../shared/protocol";
+import type { AccountAnswer, Credentials, Item, LeftGroup, List } from "../shared/protocol";
 import { api, RequestError } from "./api";
 import { buildExport } from "./export";
 import { GroupClient } from "./group-client";
 import { go, links } from "./router";
-import { newId, storage, type StoredAccount } from "./storage";
+import { newId, storage, type StoredAccount, type StoredGroup } from "./storage";
 
 export interface Toast {
   text: string;
@@ -23,6 +23,9 @@ const ACCOUNT_CHECK = 5 * 60 * 1000;
 /** How long an export waits for the newest version of the lists. */
 const EXPORT_WAIT = 10_000;
 const RETURN_TO = "return-to";
+
+const sameGroup = (a: LeftGroup, b: LeftGroup) =>
+  a.groupId === b.groupId && a.memberId === b.memberId;
 
 /** Everything the app shows: the account, the groups on this device and a short message. */
 class Store {
@@ -89,6 +92,40 @@ class Store {
     }
   }
 
+  /** Replaces a group the person was removed from with the private copy they got. */
+  private useCopy({ groupId, memberId }: Credentials, name: string, copy: Credentials): void {
+    // Another tab may have done it already.
+    if (storage.groups().some((g) => g.groupId === groupId)) {
+      if (this.account) storage.setLeft([...storage.left(), { groupId, memberId }]);
+      this.moveGroup(groupId, copy);
+    }
+    this.syncGroups();
+    if (this.account) void this.syncAccount().catch(() => {});
+    this.show({ text: `You were removed from ${name}. You have your own copy of its lists as they were.` });
+  }
+
+  private moveGroup(groupId: string, to: StoredGroup): void {
+    storage.moveGroup(groupId, to);
+    // Lists have the same ids in the copy, so whatever is open can stay open.
+    if (location.pathname.startsWith(links.group(groupId))) {
+      go(location.pathname.replace(groupId, to.groupId), { replace: true });
+    }
+  }
+
+  /**
+   * After someone is back in a group, deletes the copy they got when they were removed, unless they
+   * have used it.
+   */
+  async dropUnusedCopy(groupId: string): Promise<void> {
+    for (const copy of this.groups) {
+      const { snapshot } = copy;
+      if (snapshot?.group.copyOf !== groupId) continue;
+      if (snapshot.seq > 0 || snapshot.group.members.length > 1 || copy.unsent > 0) continue;
+      await api.remove(copy.credentials, copy.credentials.memberId);
+      this.forgetGroup(copy.id);
+    }
+  }
+
   /** Remembers what was open, because the app starts again after a visit to Google. */
   beforeSignIn(): void {
     sessionStorage.setItem(RETURN_TO, location.pathname + location.hash);
@@ -120,8 +157,7 @@ class Store {
       const answer = await api.syncAccount(add, left);
       this.accountCheckedAt = Date.now();
       if (left.length > 0) {
-        const heard = new Set(left.map((l) => l.memberId));
-        storage.setLeft(storage.left().filter((l) => !heard.has(l.memberId)));
+        storage.setLeft(storage.left().filter((l) => !left.some((heard) => sameGroup(l, heard))));
       }
       this.follow(answer);
       return answer;
@@ -198,6 +234,9 @@ class Store {
           // No longer in the group, or the group no longer exists.
           const left = error instanceof RequestError && ["forbidden", "not-found"].includes(error.code);
           if (!left) throw error;
+          // They may have been removed with a copy that this device hasn't heard about.
+          const copy = await api.findCopy(credentials);
+          if (copy) await api.remove(copy, copy.memberId);
         }
         storage.removeGroup(credentials.groupId);
       }
@@ -206,6 +245,8 @@ class Store {
     } finally {
       this.deleting = false;
       this.syncGroups();
+      // After a failure, finds out which groups were already left.
+      for (const group of this.groups) group.wake();
     }
   }
 
@@ -235,13 +276,18 @@ class Store {
     for (const local of storage.groups()) {
       const known = theirs.get(local.groupId);
       if (known) storage.addGroup({ ...known, inAccount: true });
-      else if (local.inAccount) storage.removeGroup(local.groupId);
+      else if (local.inAccount) {
+        // Another device found the copy first. It opens with the same token.
+        const copy = account.groups.find((g) => g.token === local.token);
+        if (copy) this.moveGroup(local.groupId, { ...copy, inAccount: true });
+        else storage.removeGroup(local.groupId);
+      }
       theirs.delete(local.groupId);
     }
     const left = storage.left();
     for (const group of theirs.values()) {
       // Left while the answer was on its way.
-      if (left.some((l) => l.memberId === group.memberId)) continue;
+      if (left.some((l) => sameGroup(l, group))) continue;
       storage.addGroup({ ...group, inAccount: true });
     }
     this.syncGroups();
@@ -304,7 +350,7 @@ class Store {
   /** Matches the running groups to the ones stored on this device. */
   private syncGroups(): void {
     const stored = storage.groups();
-    const kept = this.groups.filter((g) => stored.some((s) => s.token === g.credentials.token));
+    const kept = this.groups.filter((g) => stored.some((s) => s.groupId === g.id && s.token === g.credentials.token));
     for (const group of this.groups) if (!kept.includes(group)) group.stop();
     this.groups = stored.map(
       (credentials) => kept.find((g) => g.id === credentials.groupId) ?? this.open(credentials),
@@ -316,9 +362,19 @@ class Store {
     const group = new GroupClient(credentials, {
       changed: () => this.changed(),
       removed: (name) => {
-        if (this.deleting) return storage.removeGroup(credentials.groupId);
         this.forgetGroup(credentials.groupId);
         this.show({ text: `You’re no longer in ${name}, so its lists were removed from this device.` });
+      },
+      findCopy: async (name) => {
+        // Part of leaving every group, which removes this one from the device by itself.
+        if (this.deleting) return "found";
+        try {
+          const copy = await api.findCopy(credentials);
+          if (copy) this.useCopy(credentials, name, copy);
+          return copy ? "found" : "none";
+        } catch {
+          return "unknown";
+        }
       },
       rejected: (reason) => this.show({ text: REJECTED[reason] }),
     });

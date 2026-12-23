@@ -10,6 +10,7 @@ import {
   startGoogle,
   syncAccount,
 } from "./auth";
+import { findCopy } from "./copies";
 import type { Env } from "./env";
 import type { Result } from "./group";
 
@@ -131,6 +132,8 @@ export default {
         const name = cleanName((await readBody(request)).name, LIMITS.memberName);
         return name ? reply(await group.renameMe(token, name)) : error("bad-request");
       }
+      case "GET copy":
+        return json(await findCopy(env, id.toString(), token));
       case "GET me":
         return reply(await group.exportMe(token));
       case "POST owners/:id":

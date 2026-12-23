@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { LIMITS, SESSION_LIFETIME, SESSION_REFRESH } from "../shared/limits";
 import type { AccountData, AccountInfo, Credentials, LeftGroup } from "../shared/protocol";
+import { findCopy } from "./copies";
 import { randomToken, sha256 } from "./crypto";
 import type { Env } from "./env";
 import type { GooglePerson } from "./google";
@@ -118,11 +119,10 @@ export class Account extends DurableObject<Env> {
     for (;;) {
       const group = this.exists() ? this.groups()[0] : undefined;
       if (!group) break;
-      // Refused only if they are no longer in the group, and then there is nothing to leave.
-      await this.env.GROUPS.get(this.env.GROUPS.idFromString(group.group_id)).removeMember(
-        group.token,
-        group.member_id,
-      );
+      const id = this.env.GROUPS.idFromString(group.group_id);
+      const left = await this.env.GROUPS.get(id).removeMember(group.token, group.member_id);
+      // Refused only if they are no longer in the group. Then they may have a copy to delete.
+      if (!left.ok) await this.addCopy(group);
       if (this.exists()) {
         this.sql.exec(
           "DELETE FROM groups WHERE group_id = ? AND token = ?",
@@ -158,9 +158,23 @@ export class Account extends DurableObject<Env> {
           offered.token.split(".")[0]!,
           offered.token,
         );
+        // They were removed and joined again before any device had asked for the copy.
+        if (stored) await this.addCopy(stored);
       }
       return;
     }
+  }
+
+  /** Takes in the private copy that a membership that no longer works left behind, if there is one. */
+  private async addCopy({ group_id, token }: GroupRow): Promise<void> {
+    const copy = await findCopy(this.env, group_id, token);
+    if (!copy || !this.exists()) return;
+    this.sql.exec(
+      "INSERT OR IGNORE INTO groups (group_id, member_id, token) VALUES (?, ?, ?)",
+      copy.groupId,
+      copy.memberId,
+      copy.token,
+    );
   }
 
   private exists(): boolean {

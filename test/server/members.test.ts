@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INACTIVE_AFTER } from "../../src/shared/limits";
+import { INACTIVE_AFTER, LIMITS } from "../../src/shared/limits";
 import type { Credentials } from "../../src/shared/protocol";
 import { call, createGroup, Device, id, inside, invite, itemOp, join, listOp } from "./helpers";
 
@@ -158,5 +158,87 @@ describe("a member's own data", () => {
     const now = expect.closeTo(Date.now(), -5);
     expect((await get(ana.token)).body).toEqual({ joined: now, lastActive: now, changesToday: 1 });
     expect((await get(`${ana.memberId}.wrong`)).status).toBe(403);
+  });
+});
+
+describe("the copy a removed person gets", () => {
+  const copyOf = async (who: Credentials): Promise<Credentials | null> =>
+    (await call("GET", `/${who.groupId}/copy`, { token: who.token })).body;
+
+  async function removed() {
+    const ana = await createGroup("Home");
+    const ben = await join(ana);
+    const device = await Device.connect(ana);
+    const [list, old, milk, gone] = [id("list"), id("list"), id("item"), id("item")];
+    await device.push(
+      listOp(list),
+      listOp(old, "Old"),
+      itemOp(milk, list),
+      itemOp(gone, list, "Gone"),
+      itemOp(id("item"), old, "In a deleted list"),
+      { k: "choice", id: "milk", at: Date.now(), category: "drinks" },
+    );
+    await device.push(
+      { k: "item", id: gone, at: Date.now(), deleted: true },
+      { k: "list", id: old, at: Date.now(), deleted: true },
+    );
+    await remove(ana, ben);
+    return { ana, ben, device, list, milk, copy: (await copyOf(ben))! };
+  }
+
+  it("has the lists as they were, and only that person in it", async () => {
+    const { ana, ben, copy, list, milk } = await removed();
+    expect(copy).toEqual({ ...ben, groupId: expect.not.stringMatching(ana.groupId) });
+    const hello = await (await Device.connect(copy)).next("hello");
+    expect(hello.group).toEqual({
+      name: "Home (copy)",
+      membersCanInvite: false,
+      copyOf: ana.groupId,
+      members: [{ id: ben.memberId, name: "Ben", role: "owner" }],
+    });
+    expect(hello.lists.map((l) => l.id)).toEqual([list]);
+    expect(hello.items.map((i) => i.id)).toEqual([milk]);
+    expect(hello.choices).toEqual([{ id: "milk", category: "drinks" }]);
+    expect(hello.seq).toBe(0);
+  });
+
+  it("is separate from the group from then on", async () => {
+    const { device, copy, list } = await removed();
+    const mine = await Device.connect(copy);
+    await device.push(itemOp(id("item"), list, "Later in the group"));
+    const { rejected } = await mine.push(itemOp(id("item"), list, "Later in the copy"));
+    expect(rejected).toBeUndefined();
+    const texts = async (who: Credentials) =>
+      (await (await Device.connect(who)).next("hello")).items.map((i) => i.text).sort();
+    expect(await texts(copy)).toEqual(["Later in the copy", "Milk"]);
+  });
+
+  it("is found by nobody else, and also after the group is gone", async () => {
+    const { ana, ben, copy } = await removed();
+    expect(await copyOf(ana)).toBeNull();
+    expect(await copyOf({ ...ben, token: `${ben.memberId}.wrong` })).toBeNull();
+    await remove(ana, ana);
+    expect(await copyOf(ben)).toEqual(copy);
+  });
+
+  it("isn't made for someone who leaves, or when there are no lists", async () => {
+    const ana = await createGroup();
+    const [ben, cy] = [await join(ana, "Ben"), await join(ana, "Cy")];
+    await remove(ana, ben);
+    expect(await copyOf(ben)).toBeNull();
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    await remove(cy, cy);
+    expect(await copyOf(cy)).toBeNull();
+  });
+
+  it("has a daily limit, which never stops a removal", async () => {
+    const ana = await createGroup();
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    const people = [];
+    for (let i = 0; i <= LIMITS.copiesPerGroupPerDay; i++) people.push(await join(ana, `P${i}`));
+    for (const person of people) expect((await remove(ana, person)).status).toBe(200);
+    expect(await copyOf(people.at(-2)!)).not.toBeNull();
+    expect(await copyOf(people.at(-1)!)).toBeNull();
+    expect(await roles(ana)).toEqual({ Ana: "owner" });
   });
 });

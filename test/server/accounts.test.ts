@@ -203,6 +203,20 @@ describe("groups in an account", () => {
     expect((await sync(cookie, { add: [back] })).account!.groups).toEqual([back]);
   });
 
+  it("keeps the copy of someone who was removed and joined again", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana);
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    const { cookie } = await google("back");
+    await sync(cookie, { add: [ben] });
+    await call("DELETE", `/${ana.groupId}/members/${ben.memberId}`, { token: ana.token });
+    const copy = (await call("GET", `/${ben.groupId}/copy`, { token: ben.token })).body;
+    const back = await join(ana);
+    const { groups } = (await sync(cookie, { add: [back] })).account!;
+    expect(groups).toHaveLength(2);
+    expect(groups).toEqual(expect.arrayContaining([back, copy]));
+  });
+
   it("handles two devices adding the same group at once", async () => {
     const ana = await createGroup();
     const [b, c] = [await join(ana, "B"), await join(ana, "C")];
@@ -308,6 +322,18 @@ describe("deleting an account", () => {
     expect((await sync(again.cookie)).account!.groups).toEqual([]);
     // The account exists again, so the old session is just not valid.
     expect(await sync(laptop.cookie)).not.toHaveProperty("deleted");
+  });
+
+  it("deletes the copy of a group they were removed from, which no device has opened", async () => {
+    const ana = await createGroup();
+    const ben = await join(ana);
+    await (await Device.connect(ana)).push(listOp(id("list")));
+    const { cookie } = await google("copy");
+    await sync(cookie, { add: [ben] });
+    await call("DELETE", `/${ana.groupId}/members/${ben.memberId}`, { token: ana.token });
+    const copy = (await call("GET", `/${ben.groupId}/copy`, { token: ben.token })).body;
+    expect((await remove(cookie)).status).toBe(200);
+    expect(await (await Device.connect(copy)).closeCode()).toBe(4404);
   });
 
   it("needs the person themselves", async () => {

@@ -12,6 +12,7 @@ What works today, on the web:
 - Sign in with Google to see the same lists on every device, or start without an account and sign in
   later. Lists already on the device are kept.
 - Download everything the app holds about you, or delete your account, with or without signing in
+- Someone removed from a group keeps a private copy of its lists
 - Owners and members: only owners invite unless they allow members to, and only owners remove people
 
 Not built yet: Sign in with Apple, the Android and iPhone apps,
@@ -54,6 +55,9 @@ secrets in `.dev.vars`.
 
 ## How it works
 
+[docs/sharing-rules.md](docs/sharing-rules.md) lists what happens in every sharing, leaving and deleting
+case. Keep it in step with the code.
+
 - `src/web` is the app (Preact). It keeps a full copy of each group and a queue of unsent changes on
   the device, and shows one applied on top of the other.
 - `src/server` is a Cloudflare Worker. Each group is a Durable Object with its own small database,
@@ -75,6 +79,13 @@ secrets in `.dev.vars`.
 - Cloudflare can restore a Durable Object's database to any point in the
   [past 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/), so a
   privacy policy should say that deleted data may stay in backups that long.
+
+### Copies for removed people
+
+- When an owner removes someone, `removeMember` first copies the lists into a new group with only that
+  person in it. Its id is derived from the old group and member ids, and the same token opens it, so
+  every device they have finds the same copy, even if the old group is gone by then.
+- A copy costs a written row for each list, item and remembered category, hence the daily limit.
 
 Things that are easy to break:
 

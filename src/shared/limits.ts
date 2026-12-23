@@ -18,6 +18,8 @@ export const LIMITS = {
   sessionsPerAccount: 50,
   email: 254,
   changesPerMemberPerDay: 200,
+  /** Each one can write as many rows as a full group. Beyond this, removed people get no copy. */
+  copiesPerGroupPerDay: 10,
   opsPerPush: 50,
   /** Characters in one message to the server. */
   messageLength: 128 * 1024,

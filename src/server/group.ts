@@ -25,6 +25,7 @@ import {
   type ServerMessage,
 } from "../shared/protocol";
 import { isOp, parseMessage } from "../shared/validate";
+import { copyFor } from "./copies";
 import { randomToken, sameSecret, sha256 } from "./crypto";
 import type { Env } from "./env";
 import { holdUntilReset, servicePace } from "./pace";
@@ -38,6 +39,7 @@ interface Settings {
   name: string;
   membersCanInvite: boolean;
   invite: Invite | null;
+  copyOf?: string;
 }
 
 /**
@@ -54,6 +56,8 @@ interface State {
   changes: Record<string, number>;
   /** When each member last opened the app or changed something, by member id. */
   active: Record<string, number>;
+  /** How many copies for removed people were made on a UTC day. */
+  copies?: { day: string; count: number };
 }
 
 type MemberRow = { id: string; name: string; role: Role; token: string; joined: number };
@@ -82,6 +86,16 @@ type ItemRow = {
 };
 
 type ChoiceRow = { id: string; category: CategoryId; stamps: string };
+
+/** What a removed person takes with them. */
+interface GroupCopy {
+  from: string;
+  name: string;
+  member: MemberRow;
+  lists: ListRow[];
+  items: ItemRow[];
+  choices: ChoiceRow[];
+}
 
 type Saved =
   | { k: "list"; row: Stamped<List> }
@@ -140,6 +154,50 @@ export class Group extends DurableObject<Env> {
   // ---- Requests from the worker ----
 
   async create(name: string, memberName: string): Promise<{ memberId: string; token: string }> {
+    this.createTables();
+    this.settings = { name, membersCanInvite: false, invite: null };
+    this.state = { seq: 0, purgedSeq: 0, rows: 0, day: "", changes: {}, active: {} };
+    return this.addMember(memberName, "owner");
+  }
+
+  /** Starts this group as someone's private copy of a group they were removed from. */
+  async createCopy({ from, name, member, lists, items, choices }: GroupCopy): Promise<void> {
+    if (this.exists()) return;
+    this.ctx.storage.transactionSync(() => {
+      this.createTables();
+      const suffix = " (copy)";
+      const copyName = name.slice(0, LIMITS.groupName - suffix.length).trim() + suffix;
+      this.settings = { name: copyName, membersCanInvite: false, invite: null, copyOf: from };
+      // It stays at 0 until the first change, which is how the app knows that a copy is unused.
+      const seq = 0;
+      this.state = {
+        seq,
+        purgedSeq: 0,
+        rows: lists.length + items.length + choices.length,
+        day: "",
+        changes: {},
+        active: { [member.id]: Date.now() },
+      };
+      this.insert("members", { ...member, role: "owner", joined: Date.now() });
+      for (const row of lists) this.insert("lists", { ...row, seq });
+      for (const row of items) this.insert("items", { ...row, seq });
+      for (const row of choices) this.insert("choices", { ...row, seq });
+    });
+  }
+
+  async isMember(token: string): Promise<boolean> {
+    return (await this.authenticate(token)) !== null;
+  }
+
+  private insert(table: string, row: Record<string, string | number | null>): void {
+    const columns = Object.keys(row);
+    this.sql.exec(
+      `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      ...Object.values(row),
+    );
+  }
+
+  private createTables(): void {
     // WITHOUT ROWID keeps each write to one row; a separate primary key index would double it.
     this.sql.exec(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -161,9 +219,6 @@ export class Group extends DurableObject<Env> {
         id TEXT PRIMARY KEY, category TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
       ) WITHOUT ROWID;
     `);
-    this.settings = { name, membersCanInvite: false, invite: null };
-    this.state = { seq: 0, purgedSeq: 0, rows: 0, day: "", changes: {}, active: {} };
-    return this.addMember(memberName, "owner");
   }
 
   async preview(secret: string): Promise<Result<{ name: string; members: number }>> {
@@ -241,7 +296,10 @@ export class Group extends DurableObject<Env> {
     return ok(null);
   }
 
-  /** Leaves the group, or removes someone else from it. */
+  /**
+   * Leaves the group, or removes someone else from it. Someone who is removed gets a private copy of
+   * the lists. Someone who leaves chose to, and doesn't.
+   */
   async removeMember(token: string, memberId: string): Promise<Result<null>> {
     const me = await this.authenticate(token);
     if (!me) return fail("forbidden");
@@ -250,6 +308,19 @@ export class Group extends DurableObject<Env> {
     // Owners can't remove each other, so nobody can be pushed out of a list they own.
     if (target.id !== me.id && (me.role !== "owner" || target.role === "owner")) {
       return fail("forbidden");
+    }
+    if (target.id !== me.id) {
+      try {
+        await this.copyListsFor(target);
+      } catch (error) {
+        // Removing someone has to work even when the copy doesn't.
+        console.error("Copying lists for a removed member failed:", error);
+      }
+      // Things may have changed while the copy was made.
+      if (!this.exists() || this.member(me.id)?.role !== "owner") return fail("forbidden");
+      const now = this.member(target.id);
+      if (!now) return ok(null);
+      if (now.role === "owner") return fail("forbidden");
     }
 
     const remaining = this.members().filter((m) => m.id !== target.id);
@@ -275,6 +346,31 @@ export class Group extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets(target.id)) ws.close(CLOSE.removed, "removed");
     if (remaining.length > 0) this.broadcastGroup();
     return ok(null);
+  }
+
+  private async copyListsFor(member: MemberRow): Promise<void> {
+    const lists = this.sql.exec<ListRow>("SELECT * FROM lists WHERE deleted = 0").toArray();
+    if (lists.length === 0) return;
+    const state = this.state;
+    const day = utcDay(Date.now());
+    const count = state.copies?.day === day ? state.copies.count : 0;
+    if (count >= LIMITS.copiesPerGroupPerDay) return;
+    this.state = { ...state, copies: { day, count: count + 1 } };
+
+    const from = this.ctx.id.toString();
+    await copyFor(this.env, from, member.id).createCopy({
+      from,
+      name: this.settings.name,
+      member,
+      lists,
+      items: this.sql
+        .exec<ItemRow>(
+          `SELECT * FROM items
+           WHERE deleted = 0 AND list_id IN (SELECT id FROM lists WHERE deleted = 0)`,
+        )
+        .toArray(),
+      choices: this.sql.exec<ChoiceRow>("SELECT * FROM choices").toArray(),
+    });
   }
 
   /**
@@ -617,9 +713,9 @@ export class Group extends DurableObject<Env> {
   }
 
   private groupInfo(): GroupInfo {
-    const { name, membersCanInvite } = this.settings;
+    const { name, membersCanInvite, copyOf } = this.settings;
     const members = this.members().map(({ id, name, role }) => ({ id, name, role }));
-    return { name, membersCanInvite, members };
+    return { name, membersCanInvite, members, ...(copyOf && { copyOf }) };
   }
 
   private get settings(): Settings {

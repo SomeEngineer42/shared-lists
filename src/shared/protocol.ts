@@ -89,6 +89,8 @@ export interface Member {
 export interface GroupInfo {
   name: string;
   membersCanInvite: boolean;
+  /** The group this is a private copy of, made when its owner was removed there. */
+  copyOf?: string;
   /** Longest-standing first. */
   members: Member[];
 }

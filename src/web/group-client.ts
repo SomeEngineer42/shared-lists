@@ -65,12 +65,18 @@ export class GroupClient {
   private connectTimer = 0;
   private restTimer = 0;
   private stopped = false;
+  private findingCopy = false;
 
   constructor(
     readonly credentials: Credentials,
     private readonly events: {
       changed: () => void;
       removed: (name: string) => void;
+      /**
+       * The group is closed to this person. Looks for the copy they may have got, and replaces this
+       * group with it. "unknown" means that the service couldn't be asked.
+       */
+      findCopy: (name: string) => Promise<"found" | "none" | "unknown">;
       rejected: (reason: "invalid" | "full") => void;
     },
   ) {
@@ -116,7 +122,7 @@ export class GroupClient {
 
   /** Connects, or checks that an existing connection still works. */
   wake(): void {
-    if (this.stopped || this.status === "gone") return;
+    if (this.stopped || this.findingCopy || this.status === "gone") return;
     if (!this.ws) {
       this.failures = 0;
       this.connect();
@@ -128,7 +134,8 @@ export class GroupClient {
   /** Closes a connection that has gone quiet without telling the browser. */
   check(): void {
     const ws = this.ws;
-    if (!ws || !this.greeted) return;
+    // A socket that is closing reports that by itself.
+    if (!ws || !this.greeted || ws.readyState !== WebSocket.OPEN) return;
     const asked = Date.now();
     ws.send("ping");
     setTimeout(() => {
@@ -147,7 +154,7 @@ export class GroupClient {
   }
 
   private connect(): void {
-    if (this.ws || this.stopped) return;
+    if (this.ws || this.stopped || this.findingCopy) return;
     clearTimeout(this.connectTimer);
     const url = new URL(`/api/groups/${this.id}/sync`, location.href);
     url.protocol = url.protocol.replace("http", "ws");
@@ -163,16 +170,25 @@ export class GroupClient {
     };
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
-      if (event.code === CLOSE.removed) {
-        this.stop();
-        this.events.removed(this.snapshot?.group.name ?? "a group");
-      } else if (event.code === CLOSE.noGroup) {
-        this.ws = null;
-        this.setStatus("gone");
-      } else {
-        this.disconnected();
-      }
+      if (event.code === CLOSE.removed || event.code === CLOSE.noGroup) void this.lost(event.code);
+      else this.disconnected();
     };
+  }
+
+  private async lost(code: number): Promise<void> {
+    const name = this.snapshot?.group.name ?? "a group";
+    this.ws = null;
+    this.greeted = false;
+    this.inFlight = null;
+    this.findingCopy = true;
+    const copy = await this.events.findCopy(name);
+    this.findingCopy = false;
+    if (this.stopped || copy === "found") return;
+    // Tries again later, so that nobody loses their copy to a bad connection.
+    if (copy === "unknown") return this.disconnected();
+    if (code === CLOSE.noGroup) return this.setStatus("gone");
+    this.stop();
+    this.events.removed(name);
   }
 
   private disconnected(): void {
