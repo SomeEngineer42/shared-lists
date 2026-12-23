@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { splitAmount } from "../shared/amounts";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
-import type { AccountAnswer, Credentials, Item, LeftGroup, List } from "../shared/protocol";
+import { cleanAisle, placeId, type Target } from "../shared/layout";
+import type { AccountAnswer, Credentials, Item, LeftGroup, List, Shop } from "../shared/protocol";
 import { api, RequestError } from "./api";
 import { buildExport } from "./export";
 import { GroupClient } from "./group-client";
@@ -465,4 +466,33 @@ export function deleteItems(group: GroupClient, items: Item[]): void {
       );
     },
   });
+}
+
+/** Adds a shop and sorts the list by it. Returns its id. */
+export function addShop(group: GroupClient, list: List, name: string): string {
+  const id = newId();
+  change(group, { k: "shop", id, name }, { k: "list", id: list.id, shopId: id });
+  return id;
+}
+
+export function deleteShop(group: GroupClient, shop: Shop): void {
+  change(group, { k: "shop", id: shop.id, deleted: true });
+  store.show({
+    text: `Deleted ${shop.name}`,
+    undo: () => {
+      change(group, { k: "shop", ...shop, deleted: false });
+    },
+  });
+}
+
+/** Records the aisle someone typed for a category or an item. Empty clears it. */
+export function setAisle(group: GroupClient, shop: Shop, target: Target, typed: string): void {
+  const aisles = group.view.aisles.get(shop.id) ?? {};
+  const cleaned = cleanAisle(typed);
+  // "back wall" and "Back wall" are the same place.
+  const others = Object.entries(aisles).filter(([other]) => other !== target);
+  const known = others.find(([, a]) => a?.toLowerCase() === cleaned.toLowerCase())?.[1];
+  const aisle = known ?? cleaned;
+  if (aisle === (aisles[target] ?? "")) return;
+  change(group, { k: "place", id: placeId(shop.id, target), aisle });
 }

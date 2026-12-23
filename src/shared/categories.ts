@@ -24,6 +24,9 @@ export const CATEGORIES = [
 
 export type CategoryId = (typeof CATEGORIES)[number]["id"];
 
+export const categoryName = (id: CategoryId): string =>
+  CATEGORIES.find((c) => c.id === id)!.name;
+
 export const isCategory = (value: unknown): value is CategoryId =>
   CATEGORIES.some((c) => c.id === value);
 

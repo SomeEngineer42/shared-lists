@@ -128,6 +128,8 @@ try {
       await add(ana.page, text);
     }
     await item(ben.page, "pasta").getByText("2 lb").waitFor();
+    // The last one added. Until it arrives, its heading is missing.
+    await item(ben.page, "Birthday present").waitFor();
     const headings = await ben.page.locator(".category h2").allTextContents();
     assert.deepEqual(headings, [
       "Fruit and vegetables",
@@ -192,6 +194,100 @@ try {
     await ana.page.getByRole("button", { name: "Undo" }).click();
     await item(ben.page, "Bread").waitFor();
     await ana.page.screenshot({ path: `${SHOTS}/9-home.png` });
+  });
+
+  await step("A list follows the aisles of a store", async () => {
+    const { page } = ana;
+    const headings = (p) => p.locator(".category h2").allTextContents();
+    await page.getByRole("link", { name: "Shopping" }).click();
+    await page.getByRole("button", { name: "Sort by the aisles in your store" }).click();
+    await page.getByLabel("Store name").fill("Corner Market");
+    await page.getByRole("dialog").getByRole("button", { name: "Add" }).click();
+    await page.getByRole("heading", { name: "Corner Market" }).waitFor();
+    await page.getByRole("textbox", { name: "Pasta, rice and grains" }).fill("aisle 7");
+    // Enter goes to the next category.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.getByRole("textbox", { name: "Drinks" }).fill("3");
+    await page.getByRole("textbox", { name: "Household" }).fill("12");
+    await page.getByRole("textbox", { name: "Household" }).blur();
+    await page.screenshot({ path: `${SHOTS}/19-aisles.png` });
+
+    const stopNames = () =>
+      page.locator(".walk .name").evaluateAll((names) => names.map((n) => n.firstChild.textContent));
+    const names = await stopNames();
+    assert.deepEqual(names.filter((n) => n.startsWith("Aisle")), ["Aisle 3", "Aisle 7", "Aisle 12"]);
+    const handle = (name) => page.getByRole("button", { name: `Move ${name}`, exact: true });
+
+    // Drags dairy to the end, which is below the edge of the screen, so the page has to scroll.
+    await handle("Dairy and eggs").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const box = await handle("Dairy and eggs").boundingBox();
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, box.y + 150, { steps: 5 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${SHOTS}/20-dragging.png` });
+    await page.mouse.move(x, 755, { steps: 5 });
+    await page.waitForFunction(() => {
+      const [dragged, last] = [document.querySelector(".dragged"), document.querySelector(".walk > :last-child")];
+      return dragged.getBoundingClientRect().bottom > last.getBoundingClientRect().bottom;
+    });
+    await page.mouse.up();
+    assert.equal((await stopNames()).at(-1), "Dairy and eggs");
+
+    await handle("Aisle 12").focus();
+    for (const key of ["ArrowUp", "ArrowUp", "ArrowDown"]) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(50);
+    }
+    const at = async (name) => (await stopNames()).indexOf(name);
+    assert.ok((await at("Aisle 12")) < (await at("Aisle 7")));
+    assert.ok(await handle("Aisle 12").evaluate((el) => el === document.activeElement));
+
+    await page.getByLabel("Back to the list").click();
+    await item(page, "Coffee").waitFor();
+    // Coffee is a drink, and milk and bananas are ticked off.
+    assert.deepEqual(await headings(page), ["Bakery", "Aisle 3", "Aisle 12", "Aisle 7"]);
+
+    // While shopping, someone finds that one thing is somewhere else.
+    await ben.page.getByRole("link", { name: "Edit aisles" }).waitFor();
+    await item(ben.page, "pasta").getByRole("button").click();
+    assert.equal(await ben.page.getByLabel("Aisle at Corner Market").inputValue(), "7");
+    await ben.page.getByLabel("Aisle at Corner Market").fill("9");
+    assert.ok(await ben.page.getByLabel("Only Pasta").isChecked());
+    await ben.page.getByLabel("Aisle at Corner Market").scrollIntoViewIfNeeded();
+    await ben.page.screenshot({ path: `${SHOTS}/21-item-aisle.png` });
+    await ben.page.getByRole("button", { name: "Save" }).click();
+    await page.locator('[aria-label="Aisle 9"]', { hasText: "Pasta" }).waitFor();
+    await add(page, "Rice");
+    await page.locator('[aria-label="Aisle 7"]', { hasText: "Rice" }).waitFor();
+    // An aisle for something without one counts for its whole category.
+    await item(ben.page, "Bread").getByRole("button").click();
+    await ben.page.getByLabel("Aisle at Corner Market").fill("Back wall");
+    assert.ok(await ben.page.getByLabel("Everything in Bakery").isChecked());
+    await ben.page.getByRole("button", { name: "Save" }).click();
+    await page.locator('[aria-label="Back wall"]', { hasText: "Bread" }).waitFor();
+    await page.screenshot({ path: `${SHOTS}/22-list-by-aisle.png` });
+    await ben.page.screenshot({ path: `${SHOTS}/23-list-by-aisle-dark.png` });
+    await page.getByRole("link", { name: "Edit aisles" }).click();
+    await page.screenshot({ path: `${SHOTS}/24-store.png`, fullPage: true });
+
+    // Going back in the browser must not lose what was just typed.
+    await page.getByRole("textbox", { name: "Frozen" }).fill("15");
+    await page.goBack();
+    await page.goForward();
+    assert.equal(await page.getByRole("textbox", { name: "Frozen" }).inputValue(), "15");
+
+    await page.getByRole("button", { name: "Delete this store" }).click();
+    await page.locator('[aria-label="Bakery"]').waitFor();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.locator('[aria-label="Back wall"]').waitFor();
+    await ben.page.getByLabel("Store").selectOption("No store");
+    await page.locator('[aria-label="Bakery"]').waitFor();
+    await ben.page.getByLabel("Store").selectOption("Corner Market");
+    await page.locator('[aria-label="Back wall"]').waitFor();
+    await page.getByRole("link", { name: "My lists" }).click();
   });
 
   await step("Two open tabs stay the same", async () => {

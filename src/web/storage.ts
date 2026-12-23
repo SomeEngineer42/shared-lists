@@ -1,5 +1,5 @@
 import type { CategoryId } from "../shared/categories";
-import type { Credentials, GroupInfo, Item, LeftGroup, List, Op } from "../shared/protocol";
+import type { Credentials, GroupInfo, Item, LeftGroup, List, Op, Shop } from "../shared/protocol";
 
 /** What the server last told this device about a group. */
 export interface Snapshot {
@@ -10,6 +10,10 @@ export interface Snapshot {
   items: Record<string, Item>;
   /** Categories people picked, by choiceKey of the item name. */
   choices: Record<string, CategoryId>;
+  /** Missing in a copy saved by a version of the app that dropped them, which is then incomplete. */
+  shops?: Record<string, Shop>;
+  /** Aisles by place id. */
+  places?: Record<string, string>;
 }
 
 /** A group on this device. */

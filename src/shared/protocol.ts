@@ -1,4 +1,5 @@
 import type { CategoryId } from "./categories";
+import type { Stop } from "./layout";
 
 /** Messages and records shared by the server, the web app and other clients. */
 
@@ -10,6 +11,8 @@ export interface List {
   name: string;
   /** Whether to sort items into categories and pick amounts out of what people type. */
   shopping: boolean;
+  /** The shop whose layout sorts this list. It may have been deleted since. */
+  shopId: string | null;
   pos: number;
   deleted: boolean;
 }
@@ -40,6 +43,23 @@ export interface Choice {
   category: CategoryId;
 }
 
+/** A store people shop at. Called a shop in the code, where a store is something that keeps data. */
+export interface Shop {
+  id: string;
+  name: string;
+  /** The walking order, as far as someone arranged it. See `stops`. */
+  order: Stop[];
+  deleted: boolean;
+}
+
+/** The aisle of a category or an item in one shop. */
+export interface Place {
+  /** Written by `placeId`. */
+  id: string;
+  /** Empty once someone cleared it. */
+  aisle: string;
+}
+
 /**
  * One change. `at` is the sending device's clock when the person made it. A change to an id the
  * group doesn't have creates it, provided the required fields are present.
@@ -50,6 +70,7 @@ export interface ListOp {
   at: number;
   name?: string;
   shopping?: boolean;
+  shopId?: string | null;
   pos?: number;
   deleted?: boolean;
 }
@@ -78,7 +99,32 @@ export interface ChoiceOp {
   category: CategoryId;
 }
 
-export type Op = ListOp | ItemOp | ChoiceOp;
+export interface ShopOp {
+  k: "shop";
+  id: string;
+  at: number;
+  name?: string;
+  order?: Stop[];
+  deleted?: boolean;
+}
+
+export interface PlaceOp {
+  k: "place";
+  id: string;
+  at: number;
+  aisle: string;
+}
+
+export type Op = ListOp | ItemOp | ChoiceOp | ShopOp | PlaceOp;
+
+/** Records of every kind, as sent to a device. */
+export interface Rows {
+  lists: List[];
+  items: Item[];
+  choices: Choice[];
+  shops: Shop[];
+  places: Place[];
+}
 
 export interface Member {
   id: string;
@@ -119,19 +165,16 @@ export type Pace =
 export type RejectReason = "invalid" | "full";
 
 export type ServerMessage =
-  | {
+  | ({
       t: "hello";
       you: string;
       seq: number;
-      /** True when lists and items are everything there is, so the device must replace its copy. */
+      /** True when the rows are everything there is, so the device must replace its copy. */
       full: boolean;
       group: GroupInfo;
-      lists: List[];
-      items: Item[];
-      choices: Choice[];
       pace: Pace;
-    }
-  | { t: "changes"; seq: number; lists: List[]; items: Item[]; choices: Choice[] }
+    } & Rows)
+  | ({ t: "changes"; seq: number } & Rows)
   | { t: "ack"; id: number; rejected?: { index: number; reason: RejectReason }[] }
   /** None of push `id` was saved. The device keeps the changes and follows the new pace. */
   | { t: "pace"; id?: number; pace: Pace }

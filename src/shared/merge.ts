@@ -1,10 +1,11 @@
-import type { Choice, Item, List, Op } from "./protocol";
+import type { Choice, Item, List, Op, Place, Shop } from "./protocol";
 
 /** When each field last changed. A newer change to one field never undoes a change to another. */
 export type Stamps = Record<string, number>;
 export type Stamped<T> = T & { stamps: Stamps };
 
-const LIST_FIELDS = ["name", "shopping", "pos", "deleted"] as const;
+const LIST_FIELDS = ["name", "shopping", "shopId", "pos", "deleted"] as const;
+const SHOP_FIELDS = ["name", "order", "deleted"] as const;
 const ITEM_FIELDS = [
   "text",
   "quantity",
@@ -17,6 +18,9 @@ const ITEM_FIELDS = [
   "deleted",
 ] as const;
 
+const same = (a: unknown, b: unknown) =>
+  a === b || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b));
+
 function apply<T extends object>(
   row: Stamped<T>,
   op: Op,
@@ -28,7 +32,7 @@ function apply<T extends object>(
   let changed = false;
   for (const field of fields) {
     const value = patch[field];
-    if (value === undefined || value === next[field] || at < (row.stamps[field] ?? 0)) continue;
+    if (value === undefined || same(value, next[field]) || at < (row.stamps[field] ?? 0)) continue;
     next[field] = value;
     next.stamps[field] = at;
     changed = true;
@@ -55,6 +59,7 @@ export function mergeList(
     id: op.id,
     name: op.name,
     shopping: op.shopping ?? true,
+    shopId: op.shopId ?? null,
     pos: op.pos ?? 0,
     deleted: op.deleted ?? false,
     stamps: created(LIST_FIELDS, at),
@@ -98,4 +103,29 @@ export function mergeChoice(
 ): Stamped<Choice> | null {
   if (row) return apply(row, op, ["category"], at);
   return { id: op.id, category: op.category, stamps: { category: at } };
+}
+
+export function mergeShop(
+  row: Stamped<Shop> | undefined,
+  op: Extract<Op, { k: "shop" }>,
+  at: number,
+): Stamped<Shop> | null {
+  if (row) return apply(row, op, SHOP_FIELDS, at);
+  if (op.name === undefined) return null;
+  return {
+    id: op.id,
+    name: op.name,
+    order: op.order ?? [],
+    deleted: op.deleted ?? false,
+    stamps: created(SHOP_FIELDS, at),
+  };
+}
+
+export function mergePlace(
+  row: Stamped<Place> | undefined,
+  op: Extract<Op, { k: "place" }>,
+  at: number,
+): Stamped<Place> | null {
+  if (row) return apply(row, op, ["aisle"], at);
+  return { id: op.id, aisle: op.aisle, stamps: { aisle: at } };
 }

@@ -1,5 +1,6 @@
-import { CATEGORIES, type CategoryId } from "../shared/categories";
-import type { AccountData, Item, List, MemberData } from "../shared/protocol";
+import { categoryName, type CategoryId } from "../shared/categories";
+import { stopAisle, stops, targetItem, type Aisles, type Stop, type Target } from "../shared/layout";
+import type { AccountData, Item, List, MemberData, Shop } from "../shared/protocol";
 import type { Snapshot } from "./storage";
 import { zip } from "./zip";
 
@@ -10,6 +11,9 @@ export interface ExportGroup {
   lists: List[];
   items: Map<string, Item[]>;
   choices: Record<string, CategoryId>;
+  shops: Shop[];
+  /** By shop id. */
+  aisles: Map<string, Aisles>;
   /** What only the server knows about this person. Null when it couldn't be asked. */
   server: MemberData | null;
 }
@@ -23,7 +27,6 @@ export interface ExportSource {
   complete: boolean;
 }
 
-const categoryName = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)!.name;
 const isoTime = (time: number | null | undefined) =>
   time == null ? null : new Date(time).toISOString();
 
@@ -60,6 +63,7 @@ export function buildExport(source: ExportSource, now: Date): Uint8Array<ArrayBu
         return {
           name: list.name,
           shoppingList: list.shopping,
+          store: entry.shops.find((s) => s.id === list.shopId)?.name ?? null,
           file,
           items: items.map((item) => ({
             text: item.text,
@@ -73,6 +77,7 @@ export function buildExport(source: ExportSource, now: Date): Uint8Array<ArrayBu
           })),
         };
       }),
+      stores: entry.shops.map((shop) => exportShop(shop, entry.aisles.get(shop.id) ?? {})),
       rememberedCategories: Object.fromEntries(
         Object.entries(entry.choices).map(([name, category]) => [name, categoryName(category)]),
       ),
@@ -92,6 +97,22 @@ export function buildExport(source: ExportSource, now: Date): Uint8Array<ArrayBu
     groups,
   };
   return zip([{ name: "everything.json", text: JSON.stringify(data, null, 2) }, ...files], now);
+}
+
+function exportShop(shop: Shop, aisles: Aisles) {
+  const nameOf = (target: Target | Stop) =>
+    targetItem(target as Target) ?? categoryName(target.slice("category:".length) as CategoryId);
+  return {
+    name: shop.name,
+    walkingOrder: stops(shop.order, aisles).map((stop) => {
+      const aisle = stopAisle(stop);
+      return aisle === null ? { category: nameOf(stop) } : { aisle };
+    }),
+    aisles: Object.entries(aisles).map(([target, aisle]) => ({
+      [targetItem(target as Target) === null ? "category" : "item"]: nameOf(target as Target),
+      aisle,
+    })),
+  };
 }
 
 function toCsv(items: Item[], addedBy: (item: Item) => string): string {

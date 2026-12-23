@@ -7,7 +7,14 @@ import {
   LIMITS,
   TAKEOVER_NOTICE,
 } from "../shared/limits";
-import { mergeChoice, mergeItem, mergeList, type Stamped } from "../shared/merge";
+import {
+  mergeChoice,
+  mergeItem,
+  mergeList,
+  mergePlace,
+  mergeShop,
+  type Stamped,
+} from "../shared/merge";
 import {
   CLOSE,
   WS_PROTOCOL,
@@ -21,9 +28,12 @@ import {
   type List,
   type MemberData,
   type Op,
+  type Place,
   type RejectReason,
   type Role,
+  type Rows,
   type ServerMessage,
+  type Shop,
   type Takeover,
 } from "../shared/protocol";
 import { isOp, parseMessage } from "../shared/validate";
@@ -68,6 +78,7 @@ type ListRow = {
   id: string;
   name: string;
   shopping: number;
+  shop_id: string | null;
   pos: number;
   deleted: number;
   stamps: string;
@@ -89,6 +100,11 @@ type ItemRow = {
 };
 
 type ChoiceRow = { id: string; category: CategoryId; stamps: string };
+/** `stops` is the shop's order as JSON. */
+type ShopRow = { id: string; name: string; stops: string; deleted: number; stamps: string };
+type PlaceRow = { id: string; aisle: string; stamps: string };
+
+type SqlRow = Record<string, SqlStorageValue>;
 
 /** What a removed person takes with them. */
 interface GroupCopy {
@@ -98,12 +114,22 @@ interface GroupCopy {
   lists: ListRow[];
   items: ItemRow[];
   choices: ChoiceRow[];
+  shops: ShopRow[];
+  places: PlaceRow[];
 }
 
 type Saved =
   | { k: "list"; row: Stamped<List> }
   | { k: "item"; row: Stamped<Item> }
-  | { k: "choice"; row: Stamped<Choice> };
+  | { k: "choice"; row: Stamped<Choice> }
+  | { k: "shop"; row: Stamped<Shop> }
+  | { k: "place"; row: Stamped<Place> };
+
+/** Every table with a row for each record that is synced. */
+const TABLES = ["lists", "items", "choices", "shops", "places"] as const;
+
+/** The shop a place belongs to, which is the first part of its id. */
+const PLACE_SHOP = "substr(id, 1, instr(id, '/') - 1)";
 
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 
@@ -111,6 +137,7 @@ const toList = (r: ListRow): Stamped<List> => ({
   id: r.id,
   name: r.name,
   shopping: r.shopping === 1,
+  shopId: r.shop_id,
   pos: r.pos,
   deleted: r.deleted === 1,
   stamps: JSON.parse(r.stamps),
@@ -138,6 +165,20 @@ const toChoice = (r: ChoiceRow): Stamped<Choice> => ({
   stamps: JSON.parse(r.stamps),
 });
 
+const toShop = (r: ShopRow): Stamped<Shop> => ({
+  id: r.id,
+  name: r.name,
+  order: JSON.parse(r.stops),
+  deleted: r.deleted === 1,
+  stamps: JSON.parse(r.stamps),
+});
+
+const toPlace = (r: PlaceRow): Stamped<Place> => ({
+  id: r.id,
+  aisle: r.aisle,
+  stamps: JSON.parse(r.stamps),
+});
+
 function withoutStamps<T extends object>(row: Stamped<T>): T {
   const { stamps: _, ...rest } = row;
   return rest as unknown as T;
@@ -152,6 +193,13 @@ export class Group extends DurableObject<Env> {
     super(ctx, env);
     // Answered without waking the group, so idle connections cost nothing.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    // Groups made before there were shops get what is missing the first time they are used again.
+    if (this.exists() && !this.hasTable("shops")) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec("ALTER TABLE lists ADD COLUMN shop_id TEXT");
+        this.createShopTables();
+      });
+    }
   }
 
   // ---- Requests from the worker ----
@@ -164,7 +212,7 @@ export class Group extends DurableObject<Env> {
   }
 
   /** Starts this group as someone's private copy of a group they were removed from. */
-  async createCopy({ from, name, member, lists, items, choices }: GroupCopy): Promise<void> {
+  async createCopy({ from, name, member, ...tables }: GroupCopy): Promise<void> {
     if (this.exists()) return;
     this.ctx.storage.transactionSync(() => {
       this.createTables();
@@ -176,15 +224,15 @@ export class Group extends DurableObject<Env> {
       this.state = {
         seq,
         purgedSeq: 0,
-        rows: lists.length + items.length + choices.length,
+        rows: TABLES.reduce((sum, table) => sum + tables[table].length, 0),
         day: "",
         changes: {},
         active: { [member.id]: Date.now() },
       };
       this.insert("members", { ...member, role: "owner", joined: Date.now() });
-      for (const row of lists) this.insert("lists", { ...row, seq });
-      for (const row of items) this.insert("items", { ...row, seq });
-      for (const row of choices) this.insert("choices", { ...row, seq });
+      for (const table of TABLES) {
+        for (const row of tables[table]) this.insert(table, { ...row, seq });
+      }
     });
   }
 
@@ -210,7 +258,7 @@ export class Group extends DurableObject<Env> {
       ) WITHOUT ROWID;
       CREATE TABLE lists (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, shopping INTEGER NOT NULL, pos REAL NOT NULL,
-        deleted INTEGER NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
+        deleted INTEGER NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL, shop_id TEXT
       ) WITHOUT ROWID;
       CREATE TABLE items (
         id TEXT PRIMARY KEY, list_id TEXT NOT NULL, text TEXT NOT NULL, quantity REAL,
@@ -220,6 +268,19 @@ export class Group extends DurableObject<Env> {
       ) WITHOUT ROWID;
       CREATE TABLE choices (
         id TEXT PRIMARY KEY, category TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
+      ) WITHOUT ROWID;
+    `);
+    this.createShopTables();
+  }
+
+  private createShopTables(): void {
+    this.sql.exec(`
+      CREATE TABLE shops (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, stops TEXT NOT NULL, deleted INTEGER NOT NULL,
+        stamps TEXT NOT NULL, seq INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE places (
+        id TEXT PRIMARY KEY, aisle TEXT NOT NULL, stamps TEXT NOT NULL, seq INTEGER NOT NULL
       ) WITHOUT ROWID;
     `);
   }
@@ -399,6 +460,13 @@ export class Group extends DurableObject<Env> {
         )
         .toArray(),
       choices: this.sql.exec<ChoiceRow>("SELECT * FROM choices").toArray(),
+      shops: this.sql.exec<ShopRow>("SELECT * FROM shops WHERE deleted = 0").toArray(),
+      places: this.sql
+        .exec<PlaceRow>(
+          `SELECT * FROM places
+           WHERE aisle <> '' AND ${PLACE_SHOP} IN (SELECT id FROM shops WHERE deleted = 0)`,
+        )
+        .toArray(),
     });
   }
 
@@ -509,9 +577,14 @@ export class Group extends DurableObject<Env> {
       return this.send(ws, { t: "pace", id: msg.id, pace: holdUntilReset(now) });
     }
 
-    const lists = new Map<string, List>();
-    const items = new Map<string, Item>();
-    const choices = new Map<string, Choice>();
+    // By id, so that several changes to one record are sent once.
+    const changed = {
+      list: new Map<string, List>(),
+      item: new Map<string, Item>(),
+      choice: new Map<string, Choice>(),
+      shop: new Map<string, Shop>(),
+      place: new Map<string, Place>(),
+    };
     const rejected: { index: number; reason: RejectReason }[] = [];
     let deleted = false;
     let saved = 0;
@@ -524,13 +597,8 @@ export class Group extends DurableObject<Env> {
         if (typeof outcome === "string") return rejected.push({ index, reason: outcome });
         if (!outcome) return;
         saved++;
-        if (outcome.k === "choice") {
-          choices.set(op.id, withoutStamps(outcome.row));
-          return;
-        }
-        deleted ||= outcome.row.deleted;
-        if (outcome.k === "list") lists.set(op.id, withoutStamps(outcome.row));
-        else items.set(op.id, withoutStamps(outcome.row));
+        deleted ||= "deleted" in outcome.row && outcome.row.deleted;
+        (changed[outcome.k] as Map<string, unknown>).set(op.id, withoutStamps<object>(outcome.row));
       });
       if (saved > 0) {
         state.changes[memberId] = used + msg.ops.length;
@@ -546,9 +614,11 @@ export class Group extends DurableObject<Env> {
       this.broadcast({
         t: "changes",
         seq: state.seq,
-        lists: [...lists.values()],
-        items: [...items.values()],
-        choices: [...choices.values()],
+        lists: [...changed.list.values()],
+        items: [...changed.item.values()],
+        choices: [...changed.choice.values()],
+        shops: [...changed.shop.values()],
+        places: [...changed.place.values()],
       });
     }
     this.send(ws, { t: "ack", id: msg.id, ...(rejected.length > 0 && { rejected }) });
@@ -570,10 +640,17 @@ export class Group extends DurableObject<Env> {
         cutoff,
       );
       this.sql.exec(`DELETE FROM lists WHERE ${old}`, cutoff);
+      this.sql.exec(
+        `DELETE FROM places WHERE ${PLACE_SHOP} IN (SELECT id FROM shops WHERE ${old})
+           OR (aisle = '' AND json_extract(stamps, '$.aisle') <= ?)`,
+        cutoff,
+        cutoff,
+      );
+      this.sql.exec(`DELETE FROM shops WHERE ${old}`, cutoff);
       const count = (table: string) =>
         this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n;
       const state = this.state;
-      state.rows = count("lists") + count("items") + count("choices");
+      state.rows = TABLES.reduce((sum, table) => sum + count(table), 0);
       state.purgedSeq = state.seq;
       this.state = state;
     });
@@ -582,6 +659,7 @@ export class Group extends DurableObject<Env> {
         `SELECT MIN(json_extract(stamps, '$.deleted')) AS at FROM (
            SELECT stamps FROM lists WHERE deleted = 1
            UNION ALL SELECT stamps FROM items WHERE deleted = 1
+           UNION ALL SELECT stamps FROM shops WHERE deleted = 1
          )`,
       )
       .one().at;
@@ -616,17 +694,57 @@ export class Group extends DurableObject<Env> {
       return { k: "choice", row };
     }
 
+    if (op.k === "shop") {
+      const [found] = this.sql.exec<ShopRow>("SELECT * FROM shops WHERE id = ?", op.id);
+      const row = mergeShop(found && toShop(found), op, at);
+      if (!row) return null;
+      if (!found && ++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
+      this.sql.exec(
+        `INSERT OR REPLACE INTO shops (id, name, stops, deleted, stamps, seq)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        row.id,
+        row.name,
+        JSON.stringify(row.order),
+        row.deleted ? 1 : 0,
+        JSON.stringify(row.stamps),
+        ++state.seq,
+      );
+      return { k: "shop", row };
+    }
+
+    if (op.k === "place") {
+      const [found] = this.sql.exec<PlaceRow>("SELECT * FROM places WHERE id = ?", op.id);
+      const row = mergePlace(found && toPlace(found), op, at);
+      if (!row) return null;
+      if (!found) {
+        const shopId = op.id.split("/")[0]!;
+        if (this.sql.exec("SELECT 1 FROM shops WHERE id = ?", shopId).toArray().length === 0) {
+          return "invalid";
+        }
+        if (++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
+      }
+      this.sql.exec(
+        "INSERT OR REPLACE INTO places (id, aisle, stamps, seq) VALUES (?, ?, ?, ?)",
+        row.id,
+        row.aisle,
+        JSON.stringify(row.stamps),
+        ++state.seq,
+      );
+      return { k: "place", row };
+    }
+
     if (op.k === "list") {
       const [found] = this.sql.exec<ListRow>("SELECT * FROM lists WHERE id = ?", op.id);
       const row = mergeList(found && toList(found), op, at);
       if (!row) return null;
       if (!found && ++state.rows > LIMITS.rowsPerGroup) return state.rows--, "full";
       this.sql.exec(
-        `INSERT OR REPLACE INTO lists (id, name, shopping, pos, deleted, stamps, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO lists (id, name, shopping, shop_id, pos, deleted, stamps, seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         row.id,
         row.name,
         row.shopping ? 1 : 0,
+        row.shopId,
         row.pos,
         row.deleted ? 1 : 0,
         JSON.stringify(row.stamps),
@@ -678,24 +796,30 @@ export class Group extends DurableObject<Env> {
     };
     // Most visits find nothing new, and then no list data needs to be read at all.
     if (since === seq) {
-      return { ...base, full: false, lists: [], items: [], choices: [] };
+      return { ...base, full: false, lists: [], items: [], choices: [], shops: [], places: [] };
     }
 
     const full = !(since >= purgedSeq && since < seq);
-    const where = full ? "deleted = 0" : "seq > ?";
-    const args = full ? [] : [since];
-    const lists = this.sql.exec<ListRow>(`SELECT * FROM lists WHERE ${where}`, ...args).toArray();
-    const items = this.sql.exec<ItemRow>(`SELECT * FROM items WHERE ${where}`, ...args).toArray();
-    const choices = this.sql
-      .exec<ChoiceRow>(`SELECT * FROM choices WHERE ${full ? "1" : "seq > ?"}`, ...args)
-      .toArray();
-    return {
-      ...base,
-      full,
-      lists: lists.map((r) => withoutStamps(toList(r))),
-      items: items.map((r) => withoutStamps(toItem(r))),
-      choices: choices.map((r) => withoutStamps(toChoice(r))),
+    const rows = <T extends SqlRow, R extends object>(
+      table: (typeof TABLES)[number],
+      current: string,
+      convert: (row: T) => Stamped<R>,
+    ): R[] =>
+      this.sql
+        .exec<T>(
+          `SELECT * FROM ${table} WHERE ${full ? current : "seq > ?"}`,
+          ...(full ? [] : [since]),
+        )
+        .toArray()
+        .map((row) => withoutStamps(convert(row)));
+    const all: Rows = {
+      lists: rows("lists", "deleted = 0", toList),
+      items: rows("items", "deleted = 0", toItem),
+      choices: rows("choices", "1", toChoice),
+      shops: rows("shops", "deleted = 0", toShop),
+      places: rows("places", "aisle <> ''", toPlace),
     };
+    return { ...base, full, ...all };
   }
 
   private async addMember(name: string, role: Role): Promise<{ memberId: string; token: string }> {
@@ -733,8 +857,12 @@ export class Group extends DurableObject<Env> {
   }
 
   private exists(): boolean {
+    return this.hasTable("meta");
+  }
+
+  private hasTable(name: string): boolean {
     return (
-      this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray()
+      this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray()
         .length > 0
     );
   }

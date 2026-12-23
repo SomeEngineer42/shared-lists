@@ -5,6 +5,7 @@ export type Route =
   | { page: "account" }
   | { page: "group"; groupId: string }
   | { page: "list"; groupId: string; listId: string }
+  | { page: "shop"; groupId: string; listId: string; shopId: string }
   | { page: "join"; groupId: string; invite: string };
 
 export const links = {
@@ -12,18 +13,20 @@ export const links = {
   account: "/account",
   group: (groupId: string) => `/g/${groupId}`,
   list: (groupId: string, listId: string) => `/g/${groupId}/${listId}`,
+  shop: (groupId: string, listId: string, shopId: string) => `/g/${groupId}/${listId}/${shopId}`,
   /** The secret comes after the #, which browsers never send to a server. */
   invite: (groupId: string, secret: string) => `${location.origin}/join#${groupId}.${secret}`,
 };
 
 function parse(): Route {
-  const [, first, groupId, listId] = location.pathname.split("/");
+  const [, first, groupId, listId, shopId] = location.pathname.split("/");
   if (first === "join") {
     const [group = "", invite = ""] = location.hash.slice(1).split(".");
     return { page: "join", groupId: group, invite };
   }
   if (first === "account") return { page: "account" };
   if (first === "g" && groupId) {
+    if (listId && shopId) return { page: "shop", groupId, listId, shopId };
     return listId ? { page: "list", groupId, listId } : { page: "group", groupId };
   }
   return { page: "home" };
