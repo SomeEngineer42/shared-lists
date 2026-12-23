@@ -40,12 +40,12 @@ const COUNTED: Record<string, string> = {
 /** Words that make a leading number part of the name: "7 up", "5 hour energy", "3 in 1 oil". */
 const PART_OF_NAME = /^(up|hour|hr|minute|min|day|week|month|year|in|percent|ply|way|pm|am|inch|ft|foot|grain|bean|layer|cheese)\b/i;
 
-const NUMBER = String.raw`(\d+\s+\d+/\d+|\d+/\d+|\d*\.?\d+)`;
+export const NUMBER = String.raw`(\d+\s+\d+/\d+|\d+/\d+|\d*\.?\d+)`;
 const LEADING = new RegExp(`^${NUMBER}(?:\\s*[x×]\\s+|\\s+)(.+)$`, "i");
 const ATTACHED = new RegExp(`^${NUMBER}\\s*(${MEASURES})\\.?\\s+(?:of\\s+)?(.+)$`, "i");
 const TRAILING = /^(.+?)\s+[x×]\s*(\d+)$/i;
 
-function toNumber(text: string): number | null {
+export function toNumber(text: string): number | null {
   let total = 0;
   for (const part of text.trim().split(/\s+/)) {
     const [top, bottom] = part.split("/").map(Number);

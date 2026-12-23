@@ -1,8 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
-import { splitAmount } from "../shared/amounts";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
 import { cleanAisle, placeId, type Target } from "../shared/layout";
 import type { AccountAnswer, Credentials, Item, LeftGroup, List, Shop } from "../shared/protocol";
+import { readTyped } from "../shared/typed";
 import { api, RequestError } from "./api";
 import { buildExport } from "./export";
 import { GroupClient } from "./group-client";
@@ -424,12 +424,9 @@ export const categoryFor = (group: GroupClient, text: string): CategoryId =>
 export function addItem(group: GroupClient, list: List, typed: string): string | null {
   const id = newId();
   const pos = after(group.view.items.get(list.id) ?? []);
-  const { quantity, unit, ...split } = list.shopping
-    ? splitAmount(typed)
+  const { text, quantity, unit } = list.shopping
+    ? readTyped(typed)
     : { text: typed, quantity: null, unit: "" };
-  // Phones capitalize the start of a line, which was the amount: "2 lb pasta".
-  const text =
-    quantity === null ? split.text : split.text.charAt(0).toUpperCase() + split.text.slice(1);
   const saved = change(group, {
     k: "item",
     id,

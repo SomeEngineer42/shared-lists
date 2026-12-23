@@ -28,6 +28,7 @@ const ITEM: Record<string, Check> = {
   at: isNumber,
   listId: isId,
   text: isName(LIMITS.itemText),
+  typed: isName(LIMITS.itemText),
   quantity: (v) =>
     v === null ||
     (isNumber(v) && (v as number) >= LIMITS.minQuantity && (v as number) <= LIMITS.maxQuantity),
@@ -86,6 +87,8 @@ export function isOp(value: unknown): value is Op {
   }
   if (op.k === "choice") return op.category !== undefined;
   if (op.k === "place") return op.aisle !== undefined;
+  // Both would say what the item is called.
+  if (op.typed !== undefined && (op.text !== undefined || op.category !== undefined)) return false;
   return (op.category === undefined) === (op.categorySource === undefined);
 }
 

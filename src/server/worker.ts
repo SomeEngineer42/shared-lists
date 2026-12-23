@@ -104,10 +104,10 @@ export default {
           : error("bad-request");
       }
       case "POST join": {
-        const { invite, memberName } = await readBody(request);
+        const { invite, memberName, automatic } = await readBody(request);
         const name = cleanName(memberName, LIMITS.memberName);
         if (typeof invite !== "string" || !name) return error("bad-request");
-        const result = await group.join(invite, name);
+        const result = await group.join(invite, name, automatic === true);
         return result.ok
           ? json({ groupId, ...result.value } satisfies Credentials, 201)
           : error(result.error);

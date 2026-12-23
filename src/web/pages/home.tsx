@@ -43,7 +43,7 @@ function GroupSection({ group }: { group: GroupClient }) {
   const { lists, items } = group.view;
   const info = group.snapshot?.group;
   const asking = info?.takeover && info.members.find((m) => m.id === info.takeover!.by);
-  const people = group.snapshot?.group.members.length ?? 1;
+  const people = group.people.length;
   return (
     <section class="group">
       <header>

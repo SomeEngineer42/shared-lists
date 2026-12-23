@@ -85,15 +85,32 @@ working.
 | Two members want to take over | One request at a time. The new owner can make the other one an owner. |
 | The member who asked withdraws, leaves, is removed or is made an owner | The request ends. |
 
-"Away" means not opening the app and not changing anything. An automatic connection, such as Home
-Assistant later, doesn't count as being there.
+"Away" means not opening the app and not changing anything. Home Assistant is always connected, so
+neither its connection nor the changes it makes count as someone being there.
+
+## Home Assistant
+
+It joins a group with an invite link and shows up in the group as "Home Assistant", marked as
+connected. [How to connect it](home-assistant.md).
+
+| Case | What happens |
+|---|---|
+| What it can do | See, add, change, tick off and delete items in every list of the group, for anyone who can use that Home Assistant. It can't invite, remove anyone or change settings. |
+| Who can connect it | Anyone who can get an invite link. |
+| Can it become an owner? | No. It never takes over, and nobody can make it one. |
+| An owner disconnects it in the app | It loses access at once and gets no copy. The items it added stay. Home Assistant asks for a new invite link. |
+| Someone removes it in Home Assistant | It leaves the group. If Home Assistant is offline just then, it stays in the group's list of people until an owner disconnects it. |
+| The last person leaves the group | The group is deleted, even though Home Assistant was still connected. |
+| Two Home Assistant systems, or several groups | Each system is connected separately, once for each group. |
+| It makes more than 200 changes in a day | It is refused until midnight UTC. People have their own limit, so they aren't affected. |
+| Home Assistant can't reach the service | Its lists show as unavailable, and adding something there fails with a message instead of being saved for later. |
 
 ## Invite links
 
 | Case | What happens |
 |---|---|
 | How long a link works | 7 days, for anyone who has it, any number of times. A group has one link at a time. |
-| What ends it early | An owner cancels it, anyone leaves or is removed, or "Members can invite people" is turned off. |
+| What ends it early | An owner cancels it, anyone leaves or is removed (Home Assistant too), or "Members can invite people" is turned off. |
 | The group is full | 50 people is the limit. The link says the group is full. |
 | Someone already in the group opens it | They go to their lists. |
 

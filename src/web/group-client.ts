@@ -12,6 +12,7 @@ import {
   type ItemOp,
   type List,
   type ListOp,
+  type Member,
   type Op,
   type Pace,
   type PlaceOp,
@@ -107,6 +108,11 @@ export class GroupClient {
 
   get me() {
     return this.snapshot?.group.members.find((m) => m.id === this.credentials.memberId);
+  }
+
+  /** Everyone in the group, without Home Assistant. */
+  get people(): Member[] {
+    return this.snapshot?.group.members.filter((m) => !m.automatic) ?? [];
   }
 
   get view(): View {

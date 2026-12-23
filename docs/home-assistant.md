@@ -1,0 +1,68 @@
+# Use your lists in Home Assistant
+
+Every list in a group becomes a to-do list in Home Assistant. You can see it on a dashboard, add to
+it by voice and use it in automations. Changes show up on both sides within a moment.
+
+You need Home Assistant 2026.11 or later for these steps, because that is when it got the
+Marketplace. You can do everything on your phone, in the Home Assistant app.
+
+## 1. Install it
+
+1. Open [Shared lists in your Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=SomeEngineer42&repository=shared-lists&category=integration).
+   If that link doesn't open Home Assistant, go to **Settings**, **Marketplace**, **Add from link** and
+   enter `https://github.com/SomeEngineer42/shared-lists`.
+2. The first time, accept the notice about community projects and connect a GitHub account when it
+   asks. It shows a code to enter on GitHub. Home Assistant only needs this for projects added by link.
+3. Install it. If Home Assistant asks for a restart, restart it.
+
+With an older Home Assistant (2026.3 or later) and [HACS](https://hacs.xyz), the same link works. Always
+restart afterwards.
+
+## 2. Connect a group
+
+1. In the lists app, open the group with **Share** (or **2 people**, for example) next to its name.
+   Tap **Get an invite link**, then **Copy link**.
+2. [Add Shared lists in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=shared_lists),
+   or go to **Settings**, **Devices & services**, **Add integration** and look for Shared lists.
+3. Paste the link and tap **Submit**.
+
+The group now shows Home Assistant in its list of people, and the lists are under **To-do lists** in
+Home Assistant's menu. For another group, do this again with its link.
+
+## Use it
+
+- **Voice:** "Add milk to groceries" or "Check off milk on my groceries list". Use the list's name. If the
+  voice assistant doesn't know the list, turn it on under **Settings**, **Voice assistants**, **Expose**.
+- **Amounts:** "2 lb pasta" gets its amount and category, the same as in the app. Home Assistant
+  shows the amount as part of the name, so an automation or a voice command that ticks it off has to
+  say "2 lb pasta" too.
+- **Dashboard:** add a **To-do list** card.
+- **Automations:** use the actions **Add to-do list item**, **Update to-do list item** and so on.
+  For example, this adds dishwasher tablets when a counter gets low:
+
+  ```yaml
+  triggers:
+    - trigger: numeric_state
+      entity_id: counter.dishwasher_tablets
+      below: 5
+  actions:
+    - action: todo.add_item
+      target:
+        entity_id: todo.groceries
+      data:
+        item: Dishwasher tablets
+  ```
+
+Good to know:
+
+- Everyone who uses your Home Assistant can see and change every list in the group.
+- Home Assistant shows items in the order they were added, not by category or aisle.
+- It can make 200 changes a day in each group. An automation that adds something every few minutes
+  runs into that.
+- Lists are created, renamed and deleted in the app.
+
+## Disconnect it
+
+Delete the group under **Settings**, **Devices & services**, **Shared lists**. Home Assistant then leaves the group.
+An owner can also disconnect it in the app, by tapping Home Assistant in the group's list of people.
+[What happens in each case](sharing-rules.md#home-assistant)
