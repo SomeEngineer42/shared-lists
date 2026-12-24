@@ -353,7 +353,8 @@ async def test_warns_about_names_that_voice_mixes_up(
         await hass.async_block_till_done()
 
     assert await async_setup_component(hass, "homeassistant", {})
-    assert await async_setup_component(hass, "conversation", {})
+    # The voice assistant itself needs packages that aren't installed for the tests.
+    hass.config.components.add("conversation")
     own = MockConfigEntry(domain="shopping_list")
     own.add_to_hass(hass)
     assert await hass.config_entries.async_setup(own.entry_id)
