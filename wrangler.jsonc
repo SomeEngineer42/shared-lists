@@ -28,5 +28,21 @@
     // How hard devices may use the service: "live", "batch" or "open". See src/server/pace.ts.
     "PACE": "live"
   },
-  "observability": { "enabled": false }
+  "observability": { "enabled": false },
+  // What a pull request's preview runs with. Cloudflare's preview build fails without this block, and
+  // nothing above except assets, migrations and observability carries over, so repeat new bindings here.
+  // Each preview gets its own empty Durable Object storage, so it never touches the live lists.
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        { "name": "GROUPS", "class_name": "Group" },
+        { "name": "ACCOUNTS", "class_name": "Account" }
+      ]
+    },
+    "ratelimits": [
+      { "name": "CREATE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
+      { "name": "API_LIMIT", "namespace_id": "2002", "simple": { "limit": 120, "period": 60 } }
+    ],
+    "vars": { "PACE": "live" }
+  }
 }
