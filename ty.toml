@@ -1,0 +1,5 @@
+[src]
+include = ["custom_components", "test/home_assistant"]
+
+[terminal]
+error-on-warning = true

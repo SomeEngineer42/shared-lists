@@ -238,7 +238,8 @@ class Group:
             protocols=protocols,
             heartbeat=PING_INTERVAL,
             max_msg_size=0,
-            timeout=ClientWSTimeout(ws_close=2),
+            # ty can't read the fields of this class, which is made with attrs.
+            timeout=ClientWSTimeout(ws_close=2),  # ty: ignore[unknown-argument]
         ) as ws:
             self._ws = ws
             sender: asyncio.Task[None] | None = None

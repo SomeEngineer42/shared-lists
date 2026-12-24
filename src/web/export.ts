@@ -140,8 +140,10 @@ function csvField(value: string): string {
 
 /** A file name that works on every system and isn't taken. Some of them ignore upper and lower case. */
 function uniqueName(name: string, taken: Set<string>): string {
+  // oxlint-disable-next-line no-control-regex -- file names can't have control characters
   const usable = name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "_");
   // Counted in whole characters, so that an emoji isn't cut in half.
+  // oxlint-disable-next-line typescript/no-misused-spread -- code points are close enough
   const base = [...usable].slice(0, 80).join("").trim();
   for (let n = 1; ; n++) {
     const file = `${base}${n > 1 ? ` (${n})` : ""}.csv`;

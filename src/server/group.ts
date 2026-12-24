@@ -614,11 +614,17 @@ export class Group extends DurableObject<Env> {
     let saved = 0;
     this.ctx.storage.transactionSync(() => {
       msg.ops.forEach((op, index) => {
-        if (!isOp(op)) return rejected.push({ index, reason: "invalid" });
+        if (!isOp(op)) {
+          rejected.push({ index, reason: "invalid" });
+          return;
+        }
         // Corrects for a device whose clock is wrong, and never accepts a time in the future.
         const at = Math.min(now, Math.round(op.at + (now - msg.now)));
         const outcome = this.applyOp(op, at, memberId, state);
-        if (typeof outcome === "string") return rejected.push({ index, reason: outcome });
+        if (typeof outcome === "string") {
+          rejected.push({ index, reason: outcome });
+          return;
+        }
         if (!outcome) return;
         saved++;
         deleted ||= "deleted" in outcome.row && outcome.row.deleted;

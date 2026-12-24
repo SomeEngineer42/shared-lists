@@ -1,9 +1,11 @@
-# It brings the Home Assistant version that it is made for.
-pytest-homeassistant-custom-component==0.13.375
-# The version that Home Assistant 2026.10 uses. The package above needs it without saying so.
-habluetooth==7.1.2
+# Home Assistant's own test package. Its version is the Home Assistant version it brings and tests with.
+# Its fixtures need the Bluetooth packages, even though the integration doesn't.
+pytest-homeassistant[bluetooth]==2026.12.3
 # What the voice assistant needs in that version, to test what an AI assistant can do.
 gazetteer-matcher==1.1.0
-hassil==3.12.1
-home-assistant-intents==2026.10.6
+hassil==3.13.1
+home-assistant-intents==2026.12.1
+pytest-timeout==2.4.0
+pytest-xdist==3.8.0
 ruff==0.17.8
+ty==1.5.0
