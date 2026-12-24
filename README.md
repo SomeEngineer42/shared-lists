@@ -1,7 +1,7 @@
-# Shared lists
+# Listfellow
 
 A free list app for sharing shopping lists and to-dos. Everyone in a group sees changes as they
-happen, and lists keep working offline. "Shared lists" is a working name.
+happen, and lists keep working offline.
 
 What works today, on the web:
 
@@ -47,7 +47,8 @@ ty check                                # types
 
 ## Put it online
 
-It runs on Cloudflare's free plan. This publishes it at `shared-lists.<your account>.workers.dev`:
+It runs on Cloudflare's free plan. This publishes it at `shared-lists.<your account>.workers.dev`
+(the Worker keeps the name from before the app was called Listfellow, see `wrangler.jsonc`):
 
 ```sh
 npx wrangler login
@@ -113,7 +114,7 @@ case. Keep it in step with the code.
 
 ### Home Assistant
 
-- `custom_components/shared_lists` is the integration. It has to be there, next to `hacs.json`, for
+- `custom_components/listfellow` is the integration. It has to be there, next to `hacs.json`, for
   Home Assistant's Marketplace to find it. `api.py` talks to the service and knows nothing about Home
   Assistant, and `todo.py` shows each list.
 - It joins with an invite link like a person does, but with `automatic: true`. Such a member can use

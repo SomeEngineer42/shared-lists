@@ -167,5 +167,5 @@ async def people(service: Service) -> AsyncGenerator[Callable[..., Any]]:
 
 def pytest_report_header() -> str:
     """Say which version of the integration is tested."""
-    manifest = json.loads((ROOT / "custom_components/shared_lists/manifest.json").read_text())
-    return f"shared_lists {manifest['version']}"
+    manifest = json.loads((ROOT / "custom_components/listfellow/manifest.json").read_text())
+    return f"listfellow {manifest['version']}"

@@ -9,9 +9,9 @@ import probatio as vol
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.shared_lists import api
-from custom_components.shared_lists.const import DOMAIN
-from custom_components.shared_lists.names import find_clashes, fix_clash
+from custom_components.listfellow import api
+from custom_components.listfellow.const import DOMAIN
+from custom_components.listfellow.names import find_clashes, fix_clash
 from homeassistant.components.homeassistant.const import DATA_EXPOSED_ENTITIES
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.repairs import repairs_flow_manager
@@ -469,7 +469,7 @@ async def test_fix_names_on_screen(hass: HomeAssistant, mixed_up: str) -> None:
 async def test_fix_names_by_voice(hass: HomeAssistant, mixed_up: str, people: Any) -> None:
     """An AI assistant is told about the names and can fix them, but only after a yes."""
     before = await shown(hass, mixed_up)
-    add, fix = "todo__HassListAddItem", "shared_lists__fix_list_names"
+    add, fix = "todo__HassListAddItem", "listfellow__fix_list_names"
     assert GROCERIES in (await assistant(hass)).api_prompt
     with pytest.raises(MatchFailedError):
         await use(hass, add, item="Thyme", name="Groceries")
@@ -510,7 +510,7 @@ async def test_start_a_list_by_voice(
     hass: HomeAssistant, voice: None, ana: Any, people: Any
 ) -> None:
     """An AI assistant can start a list after a yes, but not a second one with the same name."""
-    start = "shared_lists__start_list"
+    start = "listfellow__start_list"
     camping = {"list_name": "Camping", "for_shopping": True, "items": ["2 lb pasta", "tent pegs"]}
     await connect(hass, ana)
     # New entities stay away from voice assistants unless someone decides otherwise.

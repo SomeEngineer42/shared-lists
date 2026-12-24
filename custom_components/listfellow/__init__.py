@@ -1,4 +1,4 @@
-"""Shared lists in Home Assistant."""
+"""Listfellow in Home Assistant."""
 
 import asyncio
 
@@ -15,11 +15,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
-from .api import CannotConnect, Group, Membership, Removed, SharedListsError, leave
+from .api import CannotConnect, Group, ListfellowError, Membership, Removed, leave
 from .const import CONF_GROUP_ID, CONF_MEMBER_ID, DOMAIN, LOGGER, signal_changed
 from .names import watch_names
 
-type SharedListsConfigEntry = ConfigEntry[Group]
+type ListfellowConfigEntry = ConfigEntry[Group]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.TODO]
@@ -42,7 +42,7 @@ def _membership(entry: ConfigEntry) -> Membership:
     )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: SharedListsConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ListfellowConfigEntry) -> bool:
     """Connect to a group."""
     ready = asyncio.Event()
 
@@ -84,12 +84,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SharedListsConfigEntry) 
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: SharedListsConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ListfellowConfigEntry) -> bool:
     """Disconnect. The background task ends with the entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: SharedListsConfigEntry) -> None:
+async def async_remove_entry(hass: HomeAssistant, entry: ListfellowConfigEntry) -> None:
     """Leave the group, so that Home Assistant doesn't stay in its list of people."""
     try:
         await leave(async_get_clientsession(hass), _membership(entry))
@@ -99,5 +99,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: SharedListsConfigEntry)
             " the app",
             entry.title,
         )
-    except SharedListsError as err:
+    except ListfellowError as err:
         LOGGER.debug("Leaving %s: %s", entry.title, err)

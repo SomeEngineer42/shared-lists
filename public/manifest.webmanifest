@@ -1,6 +1,6 @@
 {
-  "name": "Shared lists",
-  "short_name": "Lists",
+  "name": "Listfellow",
+  "short_name": "Listfellow",
   "description": "Free shared lists that work offline.",
   "start_url": "/",
   "scope": "/",

@@ -1,5 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Not the app's name, on purpose. Deploying under another name makes a new, empty Worker at another
+  // address, without the lists, the secrets and the sign-ins of the one in use.
   "name": "shared-lists",
   "main": "src/server/worker.ts",
   "compatibility_date": "2026-12-01",

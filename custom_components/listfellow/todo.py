@@ -15,8 +15,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SharedListsConfigEntry
-from .api import Group, SharedListsError, new_id
+from . import ListfellowConfigEntry
+from .api import Group, ListfellowError, new_id
 from .const import ASSISTANT, DOMAIN, signal_changed
 
 PARALLEL_UPDATES = 0
@@ -24,7 +24,7 @@ PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: SharedListsConfigEntry,
+    entry: ListfellowConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add an entity for each list, and keep up with lists that come and go."""
@@ -115,7 +115,7 @@ class SharedList(TodoListEntity):
     async def _change(self, *ops: dict[str, Any]) -> None:
         try:
             await self._group.change(*ops)
-        except SharedListsError as err:
+        except ListfellowError as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key=err.reason) from err
 
     async def async_create_todo_item(self, item: TodoItem) -> None:

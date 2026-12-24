@@ -72,6 +72,7 @@ export function WelcomePage() {
   }
   return (
     <main class="page welcome">
+      <p class="brand">Listfellow</p>
       <h1>Lists you can share</h1>
       <p>
         Make a shopping list, invite the people you live with, and everyone sees changes as they

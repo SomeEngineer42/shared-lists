@@ -8,7 +8,7 @@ Marketplace. You can do everything on your phone, in the Home Assistant app.
 
 ## 1. Install it
 
-1. Open [Shared lists in your Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=SomeEngineer42&repository=shared-lists&category=integration).
+1. Open [Listfellow in your Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=SomeEngineer42&repository=shared-lists&category=integration).
    If that link doesn't open Home Assistant, go to **Settings**, **Marketplace**, **Add from link** and
    enter `https://github.com/SomeEngineer42/shared-lists`.
 2. The first time, accept the notice about community projects and connect a GitHub account when it
@@ -20,14 +20,26 @@ restart afterwards.
 
 ## 2. Connect a group
 
-1. In the lists app, open the group with **Share** (or **2 people**, for example) next to its name.
+1. In Listfellow, open the group with **Share** (or **2 people**, for example) next to its name.
    Tap **Get an invite link**, then **Copy link**.
-2. [Add Shared lists in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=shared_lists),
-   or go to **Settings**, **Devices & services**, **Add integration** and look for Shared lists.
+2. [Add Listfellow in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=listfellow),
+   or go to **Settings**, **Devices & services**, **Add integration** and look for Listfellow.
 3. Paste the link and tap **Submit**.
 
 The group now shows Home Assistant in its list of people, and the lists are under **To-do lists** in
 Home Assistant's menu. For another group, do this again with its link.
+
+## Coming from version 1
+
+Version 2 has the app's new name, and Home Assistant sees it as a different integration. So it can't update
+by itself, and has to be installed again. Your lists and everything on them stay as they are.
+
+1. In Home Assistant, go to **Settings**, **Marketplace** and open **Shared lists**.
+2. Open the three-dot menu, tap **Uninstall**, then **Delete and uninstall**. Home Assistant leaves the group.
+3. Install and connect it again with [the steps above](#1-install-it). Restart Home Assistant if it asks.
+
+The lists get the same names in Home Assistant as before, so dashboards and automations keep working. If you
+changed a list's entity ID, its aliases or whether voice assistants can use it, do that again.
 
 ## Use it
 
@@ -71,7 +83,7 @@ them has the same or a similar name or alias as your list, such as "groceries" a
 assistant can put things on the wrong list and still say that it added them. An AI assistant does this
 when the first name fails and it tries another one.
 
-Shared lists checks for this, and offers to fix it in two places:
+Listfellow checks for this, and offers to fix it in two places:
 
 - **By voice, with an AI assistant:** when you use one of those names, the assistant is told to ask whether it
   should change the other list's names. Say yes, and it makes the change and then adds your item. This needs an
@@ -97,6 +109,6 @@ Good to know:
 
 ## Disconnect it
 
-Delete the group under **Settings**, **Devices & services**, **Shared lists**. Home Assistant then leaves the group.
+Delete the group under **Settings**, **Devices & services**, **Listfellow**. Home Assistant then leaves the group.
 An owner can also disconnect it in the app, by tapping Home Assistant in the group's list of people.
 [What happens in each case](sharing-rules.md#home-assistant)
