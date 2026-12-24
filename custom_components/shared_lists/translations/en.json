@@ -37,5 +37,33 @@
     "group_gone": { "message": "This group no longer exists. Remove it from Home Assistant." },
     "item_gone": { "message": "That item was deleted in the meantime." },
     "removed": { "message": "Home Assistant was disconnected from this group in the app." }
+  },
+  "issues": {
+    "same_name": {
+      "title": "Voice assistants can't tell {list} and {other} apart",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Voice assistants can't tell {list} and {other} apart",
+            "description": "Both to-do lists answer to \"{name}\". When you add something by voice, it can fail or end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Shared lists. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
+          }
+        }
+      }
+    },
+    "similar_name": {
+      "title": "Voice assistants may mix up {list} and {other}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Voice assistants may mix up {list} and {other}",
+            "description": "{other} answers to \"{name}\", which is almost the same as {list}. When you add something by voice, it can end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Shared lists. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
+          }
+        }
+      }
+    },
+    "unfixable_name": {
+      "title": "Voice assistants may mix up {list} and {other}",
+      "description": "{other} answers to \"{name}\", which is the same as or almost the same as {list}. When you add something by voice, it can fail or end up on the wrong list.\n\nTo fix it, rename {other} where you set it up, or turn off Assist for it under **Settings**, **Voice assistants**, **Expose**."
+    }
   }
 }

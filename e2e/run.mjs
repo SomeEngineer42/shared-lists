@@ -158,6 +158,17 @@ try {
     await ben.page.screenshot({ path: `${SHOTS}/6-list-dark.png` });
   });
 
+  await step("Adding something that is checked off brings it back", async () => {
+    const count = await ben.page.locator(".items li").count();
+    await add(ana.page, "milk");
+    await ben.page.locator(".category", { has: item(ben.page, "Milk") }).waitFor();
+    assert.equal(await ben.page.locator(".items li").count(), count);
+    await item(ben.page, "Milk").getByRole("checkbox").click();
+    await ana.page.getByText("Completed (1)").waitFor();
+    // The section opens closed again, as it was gone in between.
+    await ben.page.getByText("Completed (1)").click();
+  });
+
   await step("Changes made offline survive a restart and sync later", async () => {
     await ben.page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await ben.page.waitForFunction(() =>

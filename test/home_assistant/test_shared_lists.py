@@ -6,13 +6,22 @@ import time
 from typing import Any
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.shared_lists import api
 from custom_components.shared_lists.const import DOMAIN
+from custom_components.shared_lists.names import find_clashes, fix_clash
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import llm
+from homeassistant.helpers.intent import MatchFailedError
+from homeassistant.setup import async_setup_component
 
 GROCERIES = "todo.groceries"
 LIST = "list-groceries"
@@ -136,6 +145,18 @@ async def test_changes_from_home_assistant(hass: HomeAssistant, ana: Any) -> Non
     assert list(await ana.items()) == ["Eggs"]
     await act(hass, "remove_item", item="Eggs")
     assert await ana.items() == {}
+
+
+async def test_adding_what_is_checked_off(hass: HomeAssistant, ana: Any) -> None:
+    """It comes back on the list instead of being added again."""
+    await connect(hass, ana)
+    await act(hass, "add_item", item="Thyme", description="Dried")
+    await act(hass, "update_item", item="Thyme", status="completed")
+    assert state(hass) == "0"
+    await act(hass, "add_item", item="thyme")
+    (item,) = await shown(hass)
+    assert (item["summary"], item["status"]) == ("Thyme", "needs_action")
+    assert item["description"] == "Dried"
 
 
 async def test_many_at_once(hass: HomeAssistant, ana: Any) -> None:
@@ -320,3 +341,144 @@ async def test_slowed_down(
         await hass.config_entries.async_unload(entry.entry_id)
         service.stop()
         await asyncio.to_thread(service.start)
+
+
+async def test_warns_about_names_that_voice_mixes_up(
+    hass: HomeAssistant, ana: Any, people: Any
+) -> None:
+    """A repair shows up while another list has the same or a similar name, and goes when solved."""
+
+    def repairs() -> list[tuple[str, dict[str, str] | None]]:
+        found = ir.async_get(hass).issues.values()
+        return [(i.translation_key, i.translation_placeholders) for i in found if i.active]
+
+    async def alias(entity: str, *aliases: str) -> None:
+        er.async_get(hass).async_update_entity(entity, aliases=[er.COMPUTED_NAME, *aliases])
+        await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    # Only whether there is a voice assistant matters here.
+    hass.config.components.add("conversation")
+    own = MockConfigEntry(domain="shopping_list")
+    own.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(own.entry_id)
+    entry = await connect(hass, ana)
+    shopping = "todo.shopping_list"
+    assert repairs() == []
+
+    await alias(shopping, "Grocery")
+    change = '"Shopping list" stops answering to "Grocery"'
+    names = {"list": "Groceries", "other": "Shopping list", "name": "Grocery", "change": change}
+    assert repairs() == [("similar_name", names)]
+    await alias(shopping, "Grocery", "groceries")
+    names["name"] = "groceries"
+    names["change"] = '"Shopping list" stops answering to "groceries" and "Grocery"'
+    assert repairs() == [("same_name", names)]
+
+    async_expose_entity(hass, "conversation", shopping, False)
+    await hass.async_block_till_done()
+    assert repairs() == []
+    async_expose_entity(hass, "conversation", shopping, True)
+    await hass.async_block_till_done()
+    assert len(repairs()) == 1
+    await alias(shopping)
+    assert repairs() == []
+
+    # A list that is renamed in the app, and one in another group.
+    await ana.push({"k": "list", "id": LIST, "name": "Shopping"})
+    await until(lambda: [kind for kind, _ in repairs()] == ["similar_name"])
+    await ana.push({"k": "list", "id": LIST, "name": "Groceries"})
+    await until(lambda: repairs() == [])
+    ben = await people()
+    await ben.add_list("list-ben001", "groceries")
+    await connect(hass, ben)
+    assert [kind for kind, _ in repairs()] == ["same_name"]
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert repairs() == []
+
+
+@pytest.fixture
+async def mixed_up(hass: HomeAssistant, ana: Any) -> str:
+    """Home Assistant's own list answers to the names of Ana's list."""
+    for component in ("homeassistant", "intent", "llm", "repairs"):
+        assert await async_setup_component(hass, component, {})
+    hass.config.components.add("conversation")
+    own = MockConfigEntry(domain="shopping_list")
+    own.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(own.entry_id)
+    await connect(hass, ana)
+    er.async_get(hass).async_update_entity(
+        "todo.shopping_list", aliases=[er.COMPUTED_NAME, "Grocery", "groceries"]
+    )
+    await hass.async_block_till_done()
+    return "todo.shopping_list"
+
+
+def aliases(hass: HomeAssistant, entity: str) -> list[str]:
+    """Return the names that voice assistants know a list by."""
+    registry = er.async_get(hass)
+    return er.async_get_entity_aliases(hass, registry.async_get(entity))
+
+
+async def test_fix_names_on_screen(hass: HomeAssistant, mixed_up: str) -> None:
+    """The repair says what it changes, and only does it after a yes."""
+    [(_, issue_id)] = ir.async_get(hass).issues
+    flows = repairs_flow_manager(hass)
+    form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert form["type"] is FlowResultType.FORM
+    assert "stops answering" in form["description_placeholders"]["change"]
+    assert aliases(hass, mixed_up) == ["Shopping list", "Grocery", "groceries"]
+    done = await flows.async_configure(form["flow_id"], {})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert aliases(hass, mixed_up) == ["Shopping list"]
+    assert aliases(hass, GROCERIES) == ["Groceries", "Grocery"]
+    assert not ir.async_get(hass).issues
+
+
+async def test_fix_names_by_voice(hass: HomeAssistant, mixed_up: str, people: Any) -> None:
+    """An AI assistant is told about the names and can fix them, but only after a yes."""
+
+    async def assistant() -> llm.APIInstance:
+        context = llm.LLMContext("test", Context(), "en", "conversation", None)
+        return await llm.async_get_api(hass, "assist", context)
+
+    async def use(tool: str, **args: Any) -> llm.ToolResult:
+        return await (await assistant()).async_call_tool(llm.ToolInput(tool, args))
+
+    before = await shown(hass, mixed_up)
+    add, fix = "todo__HassListAddItem", "shared_lists__fix_list_names"
+    assert GROCERIES in (await assistant()).api_prompt
+    with pytest.raises(MatchFailedError):
+        await use(add, item="Thyme", name="Groceries")
+    # After a no, the assistant can still reach the list.
+    await use(add, item="Salt", name=GROCERIES)
+    assert (await use(fix, other_list=mixed_up, person_said_yes=False)).error
+    assert "groceries" in aliases(hass, mixed_up)
+    assert not (await use(fix, other_list=mixed_up, person_said_yes=True)).error
+    for name in ("Groceries", "grocery"):
+        await use(add, item="Thyme", name=name)
+    assert [item["summary"] for item in await shown(hass)] == ["Salt", "Thyme", "Thyme"]
+    assert await shown(hass, mixed_up) == before
+    after = await assistant()
+    assert fix not in [tool.name for tool in after.tools]
+    assert GROCERIES not in after.api_prompt
+
+    # A list whose own name clashes gets another name.
+    er.async_get(hass).async_update_entity(mixed_up, name="Groceries")
+    await hass.async_block_till_done()
+    await use(fix, other_list=mixed_up, person_said_yes=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(mixed_up).name == "Home Assistant Groceries"
+    assert not ir.async_get(hass).issues
+
+    # So does a list from another group.
+    ben = await people()
+    await ben.add_list("list-ben001", "Groceries")
+    await connect(hass, ben)
+    [clash] = find_clashes(hass)
+    fix_clash(hass, clash)
+    await hass.async_block_till_done()
+    names = {state.name for state in hass.states.async_all("todo")}
+    assert names == {"Groceries", "Home Groceries", "Home Assistant Groceries"}
+    assert not ir.async_get(hass).issues

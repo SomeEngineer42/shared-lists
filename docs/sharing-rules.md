@@ -133,6 +133,7 @@ connected. [How to connect it](home-assistant.md).
 | Two people change the same thing | The later change wins, by when it was made, not when it arrived. |
 | Two people fill in aisles for the same store | Both are kept, unless they set the same one. Then the later change wins. |
 | Two people rearrange the walking order of a store | The later order wins as a whole. |
+| Someone adds an item that is already checked off, in the app or in Home Assistant | It comes back on the list with the new amount and its old note. Nothing is added twice. |
 | Someone picks another store for a list | The list is sorted for that store for everyone. |
 | One deletes an item and another edits it | It stays deleted. |
 | Someone deletes an item, list or store by mistake | Undo is offered for 7 seconds. After that it can't be brought back in the app. |

@@ -83,7 +83,8 @@ export interface ItemOp {
   text?: string;
   /**
    * What someone typed or said, such as "2 lb pasta", sent instead of the text, amount and category
-   * by clients that can't work those out themselves. The server does it for them.
+   * by clients that can't work those out themselves. The server does it for them, and brings back a
+   * checked-off item of that name instead of adding it again.
    */
   typed?: string;
   quantity?: number | null;

@@ -2,4 +2,8 @@
 pytest-homeassistant-custom-component==0.13.375
 # The version that Home Assistant 2026.10 uses. The package above needs it without saying so.
 habluetooth==7.1.2
+# What the voice assistant needs in that version, to test what an AI assistant can do.
+gazetteer-matcher==1.1.0
+hassil==3.12.1
+home-assistant-intents==2026.10.6
 ruff==0.17.8

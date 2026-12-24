@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { choiceKey, guessCategory, type CategoryId } from "../shared/categories";
 import { cleanAisle, placeId, type Target } from "../shared/layout";
 import type { AccountAnswer, Credentials, Item, LeftGroup, List, Shop } from "../shared/protocol";
-import { readTyped } from "../shared/typed";
+import { findDone, readTyped } from "../shared/typed";
 import { api, RequestError } from "./api";
 import { buildExport } from "./export";
 import { GroupClient } from "./group-client";
@@ -420,13 +420,23 @@ export function addList(group: GroupClient, name: string, shopping = true): stri
 export const categoryFor = (group: GroupClient, text: string): CategoryId =>
   group.view.choices[choiceKey(text)] ?? guessCategory(text);
 
-/** Adds what someone typed. Returns the new item's id, or null if the device couldn't keep it. */
+/**
+ * Adds what someone typed, or brings it back if it is checked off. Returns the item's id, or null if
+ * the device couldn't keep it.
+ */
 export function addItem(group: GroupClient, list: List, typed: string): string | null {
-  const id = newId();
-  const pos = after(group.view.items.get(list.id) ?? []);
+  const items = group.view.items.get(list.id) ?? [];
+  const pos = after(items);
   const { text, quantity, unit } = list.shopping
     ? readTyped(typed)
     : { text: typed, quantity: null, unit: "" };
+  const done = findDone(items, text);
+  if (done) {
+    // The amount is the new one. The note may say which kind to get, so it stays.
+    const amount = list.shopping ? { quantity, unit } : {};
+    return change(group, { k: "item", id: done.id, done: false, pos, ...amount }) ? done.id : null;
+  }
+  const id = newId();
   const saved = change(group, {
     k: "item",
     id,

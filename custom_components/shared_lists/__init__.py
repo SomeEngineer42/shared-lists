@@ -10,17 +10,27 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.typing import ConfigType
 
 from .api import CannotConnect, Group, Membership, Removed, SharedListsError, leave
 from .const import CONF_GROUP_ID, CONF_MEMBER_ID, DOMAIN, LOGGER, signal_changed
+from .names import watch_names
 
 type SharedListsConfigEntry = ConfigEntry[Group]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.TODO]
 # After this the setup is tried again later, so that a slow service doesn't hold up the start.
 FIRST_ANSWER_TIMEOUT = 25
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Watch for lists that a voice assistant could mix up, across all groups."""
+    watch_names(hass)
+    return True
 
 
 def _membership(entry: ConfigEntry) -> Membership:

@@ -53,6 +53,29 @@ Home Assistant's menu. For another group, do this again with its link.
         item: Dishwasher tablets
   ```
 
+### When voice uses the wrong list
+
+Home Assistant has a **Shopping list** of its own, and you may have to-do lists from other apps. If one of
+them has the same or a similar name or alias as your list, such as "groceries" and "Grocery", a voice
+assistant can put things on the wrong list and still say that it added them. An AI assistant does this
+when the first name fails and it tries another one.
+
+Shared lists checks for this, and offers to fix it in two places:
+
+- **By voice, with an AI assistant:** when you use one of those names, the assistant is told to ask whether it
+  should change the other list's names. Say yes, and it makes the change and then adds your item. This needs an
+  AI assistant that can control Home Assistant. The built-in assistant without AI can't ask this.
+- **On screen:** open the notice under **Settings**, **System**, **Repairs** and select **Submit**.
+
+Either way, the other list loses the names that clash. If its own name clashes, it is renamed, for example to
+"Home Assistant Groceries". Your list answers to those names from then on. The items on both lists stay where they
+are.
+
+To keep the names as they are, turn off Assist for one of the lists under **Settings**, **Voice assistants**,
+**Expose**. You can add or remove aliases in the same place.
+
+"Add milk to my shopping list" goes to Home Assistant's own list unless one of your lists is called that.
+
 Good to know:
 
 - Everyone who uses your Home Assistant can see and change every list in the group.
