@@ -5,6 +5,9 @@ import logging
 DOMAIN = "shared_lists"
 LOGGER = logging.getLogger(__package__)
 
+# What Home Assistant calls its own voice assistants when it comes to which entities they can use.
+ASSISTANT = "conversation"
+
 CONF_GROUP_ID = "group_id"
 CONF_LINK = "link"
 CONF_MEMBER_ID = "member_id"

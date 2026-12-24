@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/SomeEngineer42/shared-lists/issues",
   "loggers": ["custom_components.shared_lists"],
   "requirements": [],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

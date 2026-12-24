@@ -53,6 +53,17 @@ Home Assistant's menu. For another group, do this again with its link.
         item: Dishwasher tablets
   ```
 
+### Start a list by voice
+
+If you name a list that doesn't exist, such as "Add tent pegs to the camping list", an AI assistant is told to
+ask whether to start a new list called Camping. If you probably meant a list you already have, it is told to
+name that one too. Say yes, and it starts the list and adds your item. Everyone in the group sees it. If you
+connected several groups, it asks which one to use.
+
+It never starts a list whose name is the same as or almost the same as one that Home Assistant already has.
+This needs an AI assistant that can control Home Assistant. The built-in assistant without AI only says that it
+doesn't know the list.
+
 ### When voice uses the wrong list
 
 Home Assistant has a **Shopping list** of its own, and you may have to-do lists from other apps. If one of
@@ -82,7 +93,7 @@ Good to know:
 - Home Assistant shows items in the order they were added, not by category or aisle.
 - It can make 200 changes a day in each group. An automation that adds something every few minutes
   runs into that.
-- Lists are created, renamed and deleted in the app.
+- Lists are renamed and deleted in the app. You can start one there or by voice.
 
 ## Disconnect it
 
