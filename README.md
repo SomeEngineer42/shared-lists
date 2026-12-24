@@ -137,3 +137,7 @@ Things that are easy to break:
 - **Limits.** `src/shared/limits.ts` has them all, and the server enforces them.
 - **Slowing down.** `PACE` in `wrangler.jsonc` tells every device to send changes in batches
   (`batch`) or sync only when opened (`open`).
+
+## License
+
+[MIT](LICENSE)
