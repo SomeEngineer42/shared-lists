@@ -23,6 +23,8 @@ const REJECTED = {
 const ACCOUNT_CHECK = 5 * 60 * 1000;
 /** How long an export waits for the newest version of the lists. */
 const EXPORT_WAIT = 10_000;
+/** How long to wait before each time the account is asked about a group that no longer exists. */
+const GONE_CHECKS = [1_000, 10_000];
 const RETURN_TO = "return-to";
 
 const sameGroup = (a: LeftGroup, b: LeftGroup) =>
@@ -377,10 +379,23 @@ class Store {
           return "unknown";
         }
       },
+      gone: () => void this.checkGone(credentials.groupId),
       rejected: (reason) => this.show({ text: REJECTED[reason] }),
     });
     group.wake();
     return group;
+  }
+
+  /**
+   * If the person deleted the group on another device, the account knows, and following it removes the
+   * group here too. That device tells the account just after deleting, so this may have to ask twice.
+   */
+  private async checkGone(groupId: string): Promise<void> {
+    for (const delay of GONE_CHECKS) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!this.account || this.group(groupId)?.status !== "gone") return;
+      await this.syncAccount().catch(() => {});
+    }
   }
 
   private changed(): void {
