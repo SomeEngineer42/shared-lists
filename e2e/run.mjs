@@ -516,6 +516,28 @@ try {
     await laptop.page.getByRole("heading", { name: "Home (copy)" }).waitFor({ state: "detached" });
   });
 
+  await step("A group deleted while another device was offline goes away there too", async () => {
+    await phone.page.goto(URL);
+    await phone.page.getByRole("button", { name: "New group" }).click();
+    await phone.page.getByLabel("Group name").fill("Picnic");
+    await phone.page.getByRole("button", { name: "Create group" }).click();
+    const picnic = phone.page.locator(".group", { hasText: "Picnic" });
+    await picnic.waitFor();
+    // The device that is offline has just checked the account, so it won't do that again by itself.
+    await laptop.page.waitForTimeout(500);
+    await laptop.page.goto(URL);
+    await laptop.page.getByRole("heading", { name: "Picnic" }).waitFor();
+    await laptop.page.waitForTimeout(500);
+    await laptop.context.setOffline(true);
+    await picnic.getByRole("link", { name: "Share" }).click();
+    await phone.page.getByRole("button", { name: "Delete this group" }).click();
+    await phone.page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await phone.page.getByRole("heading", { name: "My lists" }).waitFor();
+    await laptop.page.getByText("You’re offline").waitFor();
+    await laptop.context.setOffline(false);
+    await laptop.page.getByRole("heading", { name: "Picnic" }).waitFor({ state: "detached" });
+  });
+
   await step("Signing out clears the device, and signing in brings the lists back", async () => {
     await laptop.page.getByRole("link", { name: "Account" }).click();
     await laptop.page.getByText("cy@example.com").waitFor();

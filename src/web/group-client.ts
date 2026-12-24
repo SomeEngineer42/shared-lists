@@ -91,6 +91,8 @@ export class GroupClient {
        * group with it. "unknown" means that the service couldn't be asked.
        */
       findCopy: (name: string) => Promise<"found" | "none" | "unknown">;
+      /** The server no longer has this group. */
+      gone: () => void;
       rejected: (reason: "invalid" | "full") => void;
     },
   ) {
@@ -207,7 +209,11 @@ export class GroupClient {
     if (this.stopped || copy === "found") return;
     // Tries again later, so that nobody loses their copy to a bad connection.
     if (copy === "unknown") return this.disconnected();
-    if (code === CLOSE.noGroup) return this.setStatus("gone");
+    if (code === CLOSE.noGroup) {
+      this.setStatus("gone");
+      this.events.gone();
+      return;
+    }
     this.stop();
     this.events.removed(name);
   }
