@@ -60,12 +60,19 @@ them has the same or a similar name or alias as your list, such as "groceries" a
 assistant can put things on the wrong list and still say that it added them. An AI assistant does this
 when the first name fails and it tries another one.
 
-Shared lists checks for this and shows a notice under **Settings**, **System**, **Repairs**. To fix it:
+Shared lists checks for this, and offers to fix it in two places:
 
-1. Go to **Settings**, **Voice assistants**, **Expose** and select the other list.
-2. Turn off Assist for it if you don't use it by voice. Otherwise remove the alias, or rename the list.
-3. If you call your list by several names, such as "groceries" and "grocery list", add them as aliases
-   to your own list in the same place.
+- **By voice, with an AI assistant:** when you use one of those names, the assistant is told to ask whether it
+  should change the other list's names. Say yes, and it makes the change and then adds your item. This needs an
+  AI assistant that can control Home Assistant. The built-in assistant without AI can't ask this.
+- **On screen:** open the notice under **Settings**, **System**, **Repairs** and select **Submit**.
+
+Either way, the other list loses the names that clash. If its own name clashes, it is renamed, for example to
+"Home Assistant Groceries". Your list answers to those names from then on. The items on both lists stay where they
+are.
+
+To keep the names as they are, turn off Assist for one of the lists under **Settings**, **Voice assistants**,
+**Expose**. You can add or remove aliases in the same place.
 
 "Add milk to my shopping list" goes to Home Assistant's own list unless one of your lists is called that.
 
