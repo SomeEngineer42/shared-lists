@@ -76,7 +76,8 @@ class SharedListsConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema({vol.Required(CONF_LINK): str})
         return self.async_show_form(
             step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            # Home Assistant takes both kinds of schema, and older versions only have this one.
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),  # ty: ignore[invalid-argument-type]
             errors=errors,
             description_placeholders=placeholders,
         )

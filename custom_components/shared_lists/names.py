@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from itertools import combinations
 import re
+from typing import Any
 
 from homeassistant.components.homeassistant.exposed_entities import (
     async_listen_entity_updates,
@@ -17,6 +18,7 @@ from homeassistant.helpers.event import (
     async_track_state_removed_domain,
 )
 from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.loader import IntegrationNotLoaded, async_get_loaded_integration
 
 from .const import ASSISTANT, DOMAIN
@@ -34,7 +36,7 @@ def _names(hass: HomeAssistant, state: State, entry: er.RegistryEntry | None) ->
     if resolve := getattr(er, "async_get_entity_aliases", None):
         return resolve(hass, entry)
     # Before Home Assistant kept the name among the aliases, it always counted.
-    return [state.name.strip(), *sorted(alias.strip() for alias in entry.aliases)]
+    return [state.name.strip(), *sorted(a.strip() for a in entry.aliases if isinstance(a, str))]
 
 
 def _same(name: str) -> str:
@@ -181,8 +183,9 @@ def fix_clash(hass: HomeAssistant, clash: Clash) -> None:
     taken = {_same(name) for name in clash.names}
     # The list's own name can be among the aliases as something that isn't text.
     kept = [a for a in other.aliases if not (isinstance(a, str) and _same(a) in taken)]
-    changes = {"name": clash.new_name} if clash.new_name else {}
-    registry.async_update_entity(other.entity_id, aliases=type(other.aliases)(kept), **changes)
+    registry.async_update_entity(
+        other.entity_id, aliases=type(other.aliases)(kept), name=clash.new_name or UNDEFINED
+    )
     known = {_same(name) for name in clash.list.names}
     new = [name for name in clash.names if _same(name) not in known]
     registry.async_update_entity(ours.entity_id, aliases=type(ours.aliases)([*ours.aliases, *new]))
@@ -223,7 +226,7 @@ def watch_names(hass: HomeAssistant) -> None:
         return data["entity_id"].startswith(f"{TODO_DOMAIN}.")
 
     @callback
-    def check(_: Event | None = None) -> None:
+    def check(_: Event[Any] | None = None) -> None:
         check_names(hass)
 
     @callback

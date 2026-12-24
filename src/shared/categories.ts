@@ -133,7 +133,7 @@ const DECISIVE: Record<string, CategoryId> = {
 /** "berries" to "berry", "tomatoes" to "tomato", "boxes" to "box", "eggs" to "egg". */
 function singular(word: string): string {
   if (word.length < 4 || /(ss|us|is)$/.test(word)) return word;
-  if (/ies$/.test(word)) return word.length > 4 ? `${word.slice(0, -3)}y` : word.slice(0, -1);
+  if (word.endsWith("ies")) return word.length > 4 ? `${word.slice(0, -3)}y` : word.slice(0, -1);
   if (/(o|x|z|ch|sh|ss)es$/.test(word)) return word.slice(0, -2);
   if (/leaves$|loaves$/.test(word)) return `${word.slice(0, -3)}f`;
   return word.replace(/s$/, "");

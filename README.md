@@ -24,12 +24,13 @@ Without an account, clearing the browser's data loses access to the lists on tha
 
 ## Run it
 
-Needs Node 22 or later.
+Needs Node 26. With nvm, `nvm use` picks it.
 
 ```sh
 npm install
 npm start        # http://localhost:8787
 npm run check    # types
+npm run lint     # likely mistakes; warnings count as errors
 npm test         # server, sync, categories and quantities
 npm run e2e      # two people using the app in Chrome
 ```
@@ -40,6 +41,8 @@ The tests for Home Assistant need Python 3.14. They run it against a local copy 
 npm run build
 pip install -r test/home_assistant/requirements.txt
 pytest -n 3
+ruff check . && ruff format --check .   # likely mistakes and layout
+ty check                                # types
 ```
 
 ## Put it online

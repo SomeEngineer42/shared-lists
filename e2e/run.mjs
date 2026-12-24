@@ -50,9 +50,18 @@ const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
 const server = spawn(
   "npx",
   [
-    ...["wrangler", "dev", "--config", CONFIG, "--port", PORT, "--persist-to", data],
+    "wrangler",
+    "dev",
+    "--config",
+    CONFIG,
+    "--port",
+    PORT,
+    "--persist-to",
+    data,
     "--show-interactive-dev-session=false",
-    ...["--var", "GOOGLE_CLIENT_ID:e2e-client", "GOOGLE_CLIENT_SECRET:e2e-secret"],
+    "--var",
+    "GOOGLE_CLIENT_ID:e2e-client",
+    "GOOGLE_CLIENT_SECRET:e2e-secret",
     `GOOGLE_TEST_SERVER:http://localhost:${GOOGLE_PORT}`,
   ],
   { stdio: ["ignore", "pipe", "pipe"], detached: true },
@@ -527,8 +536,10 @@ try {
     const file = await waiting;
     assert.match(file.suggestedFilename(), /^shared-lists-\d{4}-\d\d-\d\d\.zip$/);
     const text = readFileSync(await file.path(), "utf8");
-    // The archive isn't compressed, so the JSON file can be read straight from it.
-    return { text, data: JSON.parse(text.slice(text.indexOf("{"), text.indexOf("\n}") + 2)) };
+    // The archive isn't compressed, so the JSON file can be read straight from it. The bytes before it
+    // can contain a "{" too, as part of a checksum.
+    const start = text.indexOf('{\n  "');
+    return { text, data: JSON.parse(text.slice(start, text.indexOf("\n}", start) + 2)) };
   };
 
   await step("Everything can be downloaded, also offline", async () => {

@@ -7,7 +7,7 @@ from typing import Any
 
 import probatio as vol
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.shared_lists import api
 from custom_components.shared_lists.const import DOMAIN
@@ -15,7 +15,12 @@ from custom_components.shared_lists.names import find_clashes, fix_clash
 from homeassistant.components.homeassistant.const import DATA_EXPOSED_ENTITIES
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.repairs import repairs_flow_manager
-from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlowResult,
+)
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -36,7 +41,7 @@ async def until(check: Callable[[], Any], seconds: float = 15) -> None:
             await asyncio.sleep(0.02)
 
 
-async def submit(hass: HomeAssistant, link: str) -> dict[str, Any]:
+async def submit(hass: HomeAssistant, link: str) -> ConfigFlowResult:
     """Fill in the form for a new connection."""
     form = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert form["type"] is FlowResultType.FORM
@@ -74,7 +79,13 @@ async def shown(hass: HomeAssistant, entity: str = GROCERIES) -> list[dict[str, 
 def state(hass: HomeAssistant, entity: str = GROCERIES) -> str | None:
     """Return the number of open items."""
     found = hass.states.get(entity)
-    return found and found.state
+    return found.state if found else None
+
+
+def title(hass: HomeAssistant, entity: str = GROCERIES) -> str | None:
+    """Return what Home Assistant calls a list."""
+    found = hass.states.get(entity)
+    return found.name if found else None
 
 
 @pytest.fixture
@@ -92,7 +103,7 @@ async def test_shows_lists_and_follows_changes(hass: HomeAssistant, ana: Any) ->
     await ana.push({"k": "item", "id": "item-milk01", "listId": LIST, "text": "Milk", "pos": 1})
     entry = await connect(hass, ana)
     assert entry.title == "Home"
-    assert hass.states.get(GROCERIES).name == "Groceries"
+    assert title(hass) == "Groceries"
     assert await shown(hass) == [
         {"uid": "item-milk01", "summary": "Milk", "status": "needs_action"},
         {
@@ -111,7 +122,7 @@ async def test_shows_lists_and_follows_changes(hass: HomeAssistant, ana: Any) ->
     await ana.add_list("list-hardware", "Hardware")
     await until(lambda: state(hass, "todo.hardware") == "0")
     await ana.push({"k": "list", "id": LIST, "name": "Food"})
-    await until(lambda: hass.states.get(GROCERIES).name == "Food")
+    await until(lambda: title(hass) == "Food")
     await ana.push({"k": "list", "id": LIST, "deleted": True})
     await until(lambda: hass.states.get(GROCERIES) is None)
     await ana.push({"k": "list", "id": LIST, "deleted": False})
@@ -284,7 +295,7 @@ async def test_outage(hass: HomeAssistant, ana: Any, service: Any) -> None:
     await asyncio.to_thread(service.start)
     await ana.push({"k": "item", "id": "item-milk01", "listId": LIST, "text": "Milk"})
     await until(lambda: state(hass) == "1", 30)
-    assert hass.states.get(GROCERIES).name == "Groceries"
+    assert title(hass) == "Groceries"
 
 
 async def test_starts_without_service(hass: HomeAssistant, ana: Any, service: Any) -> None:
@@ -350,7 +361,7 @@ async def test_warns_about_names_that_voice_mixes_up(
 ) -> None:
     """A repair shows up while another list has the same or a similar name, and goes when solved."""
 
-    def repairs() -> list[tuple[str, dict[str, str] | None]]:
+    def repairs() -> list[tuple[str | None, dict[str, str] | None]]:
         found = ir.async_get(hass).issues.values()
         return [(i.translation_key, i.translation_placeholders) for i in found if i.active]
 
@@ -435,8 +446,9 @@ async def mixed_up(hass: HomeAssistant, voice: None, ana: Any) -> str:
 
 def aliases(hass: HomeAssistant, entity: str) -> list[str]:
     """Return the names that voice assistants know a list by."""
-    registry = er.async_get(hass)
-    return er.async_get_entity_aliases(hass, registry.async_get(entity))
+    entry = er.async_get(hass).async_get(entity)
+    assert entry
+    return er.async_get_entity_aliases(hass, entry)
 
 
 async def test_fix_names_on_screen(hass: HomeAssistant, mixed_up: str) -> None:
@@ -445,7 +457,7 @@ async def test_fix_names_on_screen(hass: HomeAssistant, mixed_up: str) -> None:
     flows = repairs_flow_manager(hass)
     form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
     assert form["type"] is FlowResultType.FORM
-    assert "stops answering" in form["description_placeholders"]["change"]
+    assert "stops answering" in (form["description_placeholders"] or {})["change"]
     assert aliases(hass, mixed_up) == ["Shopping list", "Grocery", "groceries"]
     done = await flows.async_configure(form["flow_id"], {})
     assert done["type"] is FlowResultType.CREATE_ENTRY
@@ -479,7 +491,7 @@ async def test_fix_names_by_voice(hass: HomeAssistant, mixed_up: str, people: An
     await hass.async_block_till_done()
     await use(hass, fix, other_list=mixed_up, person_said_yes=True)
     await hass.async_block_till_done()
-    assert hass.states.get(mixed_up).name == "Home Assistant Groceries"
+    assert title(hass, mixed_up) == "Home Assistant Groceries"
     assert not ir.async_get(hass).issues
 
     # So does a list from another group.
@@ -530,10 +542,10 @@ async def test_start_a_list_by_voice(
     again = await use(
         hass, start, list_name="my camping list", for_shopping=True, person_said_yes=True
     )
-    assert again.error and "todo.camping" in again.data["error"]
+    assert again.error and "todo.camping" in str(again.data["error"])
     async_expose_entity(hass, "conversation", "todo.camping", False)
     hidden = await use(hass, start, **camping, person_said_yes=True)
-    assert hidden.error and "Expose" in hidden.data["error"]
+    assert hidden.error and "Expose" in str(hidden.data["error"])
 
     # With two groups of the same name, the assistant has to pick one.
     ben = await people()

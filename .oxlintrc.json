@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Only rules that find bugs. TypeScript's own checks are in tsconfig.json.
+  "plugins": ["typescript", "unicorn", "oxc", "react", "import", "promise"],
+  "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error" },
+  "categories": { "correctness": "error" },
+  "rules": {
+    "eslint/eqeqeq": ["error", "always", { "null": "ignore" }],
+    "react/rules-of-hooks": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/return-await": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "eslint/no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    // `async () => void (await …)` is how a result is left out on purpose here.
+    "typescript/no-meaningless-void-operator": "off",
+    // Effects that run once and refs that hold the latest value are used on purpose.
+    "react/exhaustive-deps": "off",
+    // For React's compiler, which Preact doesn't have.
+    "react/immutability": "off"
+  },
+  "ignorePatterns": ["dist", "node_modules"]
+}
