@@ -166,6 +166,10 @@ label textarea {
 }
 
 small,
+.brand {
+  font-weight: 700;
+}
+
 .quiet {
   font-size: 0.9rem;
   color: var(--quiet);

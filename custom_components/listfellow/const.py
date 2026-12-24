@@ -1,8 +1,8 @@
-"""Constants for Shared lists."""
+"""Constants for Listfellow."""
 
 import logging
 
-DOMAIN = "shared_lists"
+DOMAIN = "listfellow"
 LOGGER = logging.getLogger(__package__)
 
 # What Home Assistant calls its own voice assistants when it comes to which entities they can use.

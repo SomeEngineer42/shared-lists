@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect a group",
-        "description": "In the Shared lists app, open the group, select **Get an invite link**, then **Copy link**. Paste the link here. Every list in the group becomes a to-do list in Home Assistant.",
+        "description": "In the Listfellow app, open the group, select **Get an invite link**, then **Copy link**. Paste the link here. Every list in the group becomes a to-do list in Home Assistant.",
         "data": { "link": "Invite link" },
         "data_description": {
           "link": "It has /join# in the middle. Home Assistant joins the group with it, and stays connected after the link expires."
@@ -45,7 +45,7 @@
         "step": {
           "confirm": {
             "title": "Voice assistants can't tell {list} and {other} apart",
-            "description": "Both to-do lists answer to \"{name}\". When you add something by voice, it can fail or end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Shared lists. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
+            "description": "Both to-do lists answer to \"{name}\". When you add something by voice, it can fail or end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Listfellow. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
           }
         }
       }
@@ -56,7 +56,7 @@
         "step": {
           "confirm": {
             "title": "Voice assistants may mix up {list} and {other}",
-            "description": "{other} answers to \"{name}\", which is almost the same as {list}. When you add something by voice, it can end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Shared lists. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
+            "description": "{other} answers to \"{name}\", which is almost the same as {list}. When you add something by voice, it can end up on the wrong list.\n\nSelect **Submit** to fix it: {change}, and those names then always mean {list} from Listfellow. The items on both lists stay where they are.\n\nYou can also turn off Assist for one of them under **Settings**, **Voice assistants**, **Expose**."
           }
         }
       }

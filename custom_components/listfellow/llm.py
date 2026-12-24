@@ -19,7 +19,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
-from .api import Group, SharedListsError, new_id
+from .api import Group, ListfellowError, new_id
 from .const import ASSISTANT, DOMAIN
 from .names import Clash, find_clashes, find_list, fix_clash
 
@@ -51,7 +51,7 @@ class StartList(Tool):
     name = f"{DOMAIN}__start_list"
     title = "Start a new shared list"
     description = (
-        "Starts a new list in the Shared lists app, for everyone in the group, and puts items on"
+        "Starts a new list in the Listfellow app, for everyone in the group, and puts items on"
         " it. Only use it after the person said yes to a new list with this name, or when they"
         " asked for a new list themselves."
     )
@@ -135,7 +135,7 @@ class StartList(Tool):
                     for position, item in enumerate(items, 1)
                 ),
             )
-        except SharedListsError as err:
+        except ListfellowError as err:
             if list_id in group.lists:
                 return _error(f'The list "{name}" was started, but not every item was added')
             return _error(f"The list wasn't started: {err.reason.replace('_', ' ')}")
@@ -166,9 +166,9 @@ def _about_new_lists(groups: dict[str, Group]) -> str:
 def _explain(clash: Clash) -> str:
     names = ", ".join(f'"{name}"' for name in dict.fromkeys([*clash.list.names, *clash.names]))
     return (
-        f'- {names} can mean "{clash.list.name}" from the Shared lists app ({clash.list.entity_id})'
+        f'- {names} can mean "{clash.list.name}" from the Listfellow app ({clash.list.entity_id})'
         f' or another list, "{clash.other.name}" ({clash.other.entity_id}).'
-        f" The fix: {clash.change}, and those names then always mean the one from Shared lists."
+        f" The fix: {clash.change}, and those names then always mean the one from Listfellow."
     )
 
 
@@ -179,7 +179,7 @@ class FixListNames(Tool):
     title = "Fix mixed-up list names"
     description = (
         "Changes the names of another to-do list, so that a name always means the list from the"
-        " Shared lists app. Items stay where they are. Only use it after the person said yes to"
+        " Listfellow app. Items stay where they are. Only use it after the person said yes to"
         " the change."
     )
     annotations = ToolAnnotations(destructive=False, idempotent=True, open_world=False)

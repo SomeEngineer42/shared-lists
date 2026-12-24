@@ -1,4 +1,4 @@
-"""Talks to the Shared lists service. Knows nothing about Home Assistant.
+"""Talks to the Listfellow service. Knows nothing about Home Assistant.
 
 The messages are described in src/shared/protocol.ts.
 """
@@ -41,7 +41,7 @@ REST = 30 * 60
 HANG_UP_AFTER = 3
 
 
-class SharedListsError(Exception):
+class ListfellowError(Exception):
     """Something went wrong. `reason` is a key in the translations."""
 
     def __init__(self, reason: str) -> None:
@@ -50,7 +50,7 @@ class SharedListsError(Exception):
         self.reason = reason
 
 
-class CannotConnect(SharedListsError):
+class CannotConnect(ListfellowError):
     """The service can't be reached or doesn't answer."""
 
     def __init__(self) -> None:
@@ -58,7 +58,7 @@ class CannotConnect(SharedListsError):
         super().__init__("cannot_connect")
 
 
-class Removed(SharedListsError):
+class Removed(ListfellowError):
     """Home Assistant is no longer in the group, or the group is gone."""
 
 
@@ -76,7 +76,7 @@ class InviteLink:
         try:
             parts = urlsplit(text.strip())
         except ValueError:
-            raise SharedListsError("invalid_link") from None
+            raise ListfellowError("invalid_link") from None
         group_id, _, secret = parts.fragment.partition(".")
         if (
             parts.scheme not in ("http", "https")
@@ -85,7 +85,7 @@ class InviteLink:
             or not group_id.isalnum()
             or not secret
         ):
-            raise SharedListsError("invalid_link")
+            raise ListfellowError("invalid_link")
         return cls(f"{parts.scheme}://{parts.netloc}", group_id, secret)
 
 
@@ -121,7 +121,7 @@ async def _request(session: ClientSession, method: str, url: str, **kwargs: Any)
     except (ClientError, TimeoutError, ValueError) as err:
         raise CannotConnect from err
     code = body.get("error") if isinstance(body, dict) else None
-    raise SharedListsError(_ERRORS[code]) if code in _ERRORS else CannotConnect()
+    raise ListfellowError(_ERRORS[code]) if code in _ERRORS else CannotConnect()
 
 
 async def group_name(session: ClientSession, link: InviteLink) -> str:
@@ -186,7 +186,7 @@ class Group:
     async def change(self, *ops: dict[str, Any]) -> None:
         """Send changes and wait until the service has saved them."""
         if time.time() < self._held_until:
-            raise SharedListsError("daily_limit")
+            raise ListfellowError("daily_limit")
         if not self.available:
             raise CannotConnect
         at = int(time.time() * 1000)
@@ -375,7 +375,7 @@ class Group:
             if change.done.done():
                 continue
             if index in failed:
-                change.done.set_exception(SharedListsError(failed[index]))
+                change.done.set_exception(ListfellowError(failed[index]))
             else:
                 change.done.set_result(None)
         self._in_flight = None

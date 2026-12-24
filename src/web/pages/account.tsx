@@ -78,7 +78,7 @@ function DownloadButton() {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);
     const today = new Date().toLocaleDateString("sv"); // Swedish dates look like 2026-12-31.
-    link.download = `shared-lists-${today}.zip`;
+    link.download = `listfellow-${today}.zip`;
     link.click();
     // Safari still reads the file for a moment after the click.
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000);

@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_TOKEN, CONF_URL
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import InviteLink, Membership, SharedListsError, group_name, join
+from .api import InviteLink, ListfellowError, Membership, group_name, join
 from .const import CONF_GROUP_ID, CONF_LINK, CONF_MEMBER_ID, DOMAIN, MEMBER_NAME
 
 
@@ -22,7 +22,7 @@ def _data(me: Membership) -> dict[str, str]:
     }
 
 
-class SharedListsConfigFlow(ConfigFlow, domain=DOMAIN):
+class ListfellowConfigFlow(ConfigFlow, domain=DOMAIN):
     """Asks for an invite link."""
 
     VERSION = 1
@@ -38,7 +38,7 @@ class SharedListsConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 name = await group_name(session, link)
                 me = await join(session, link, MEMBER_NAME)
-            except SharedListsError as err:
+            except ListfellowError as err:
                 errors[CONF_LINK] = err.reason
             else:
                 return self.async_create_entry(title=name, data=_data(me))
@@ -58,9 +58,9 @@ class SharedListsConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 link = InviteLink.parse(user_input[CONF_LINK])
                 if link.group_id != entry.unique_id:
-                    raise SharedListsError("other_group")
+                    raise ListfellowError("other_group")
                 me = await join(async_get_clientsession(self.hass), link, MEMBER_NAME)
-            except SharedListsError as err:
+            except ListfellowError as err:
                 errors[CONF_LINK] = err.reason
             else:
                 return self.async_update_reload_and_abort(entry, data=_data(me))

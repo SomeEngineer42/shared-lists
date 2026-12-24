@@ -46,7 +46,7 @@ const config = readFileSync("wrangler.jsonc", "utf8");
 assert.match(config, /"limit": 120,/);
 writeFileSync(CONFIG, config.replace('"limit": 120,', '"limit": 10000,'));
 
-const data = mkdtempSync(join(tmpdir(), "shared-lists-"));
+const data = mkdtempSync(join(tmpdir(), "listfellow-"));
 const server = spawn(
   "npx",
   [
@@ -556,7 +556,7 @@ try {
     const waiting = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download my data" }).first().click();
     const file = await waiting;
-    assert.match(file.suggestedFilename(), /^shared-lists-\d{4}-\d\d-\d\d\.zip$/);
+    assert.match(file.suggestedFilename(), /^listfellow-\d{4}-\d\d-\d\d\.zip$/);
     const text = readFileSync(await file.path(), "utf8");
     // The archive isn't compressed, so the JSON file can be read straight from it. The bytes before it
     // can contain a "{" too, as part of a checksum.

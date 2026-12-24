@@ -1,6 +1,6 @@
 {
-  "domain": "shared_lists",
-  "name": "Shared lists",
+  "domain": "listfellow",
+  "name": "Listfellow",
   "codeowners": ["@SomeEngineer42"],
   "config_flow": true,
   "dependencies": ["homeassistant"],
@@ -8,7 +8,7 @@
   "integration_type": "service",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/SomeEngineer42/shared-lists/issues",
-  "loggers": ["custom_components.shared_lists"],
+  "loggers": ["custom_components.listfellow"],
   "requirements": [],
-  "version": "1.2.0"
+  "version": "2.0.0"
 }
