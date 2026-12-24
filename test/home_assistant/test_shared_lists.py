@@ -6,13 +6,18 @@ import time
 from typing import Any
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.shared_lists import api
 from custom_components.shared_lists.const import DOMAIN
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 GROCERIES = "todo.groceries"
 LIST = "list-groceries"
@@ -332,3 +337,54 @@ async def test_slowed_down(
         await hass.config_entries.async_unload(entry.entry_id)
         service.stop()
         await asyncio.to_thread(service.start)
+
+
+async def test_warns_about_names_that_voice_mixes_up(
+    hass: HomeAssistant, ana: Any, people: Any
+) -> None:
+    """A repair shows up while another list has the same or a similar name, and goes when solved."""
+
+    def repairs() -> list[tuple[str, dict[str, str] | None]]:
+        found = ir.async_get(hass).issues.values()
+        return [(i.translation_key, i.translation_placeholders) for i in found if i.active]
+
+    async def alias(entity: str, *aliases: str) -> None:
+        er.async_get(hass).async_update_entity(entity, aliases=[er.COMPUTED_NAME, *aliases])
+        await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "conversation", {})
+    own = MockConfigEntry(domain="shopping_list")
+    own.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(own.entry_id)
+    entry = await connect(hass, ana)
+    shopping = "todo.shopping_list"
+    names = {"list": "Groceries", "other": "Shopping list", "name": "Groceries"}
+    assert repairs() == []
+
+    await alias(shopping, "Grocery")
+    assert repairs() == [("similar_name", {**names, "other_name": "Grocery"})]
+    await alias(shopping, "Grocery", "groceries")
+    assert repairs() == [("same_name", {**names, "other_name": "groceries"})]
+
+    async_expose_entity(hass, "conversation", shopping, False)
+    await hass.async_block_till_done()
+    assert repairs() == []
+    async_expose_entity(hass, "conversation", shopping, True)
+    await hass.async_block_till_done()
+    assert len(repairs()) == 1
+    await alias(shopping)
+    assert repairs() == []
+
+    # A list that is renamed in the app, and one in another group.
+    await ana.push({"k": "list", "id": LIST, "name": "Shopping"})
+    await until(lambda: [kind for kind, _ in repairs()] == ["similar_name"])
+    await ana.push({"k": "list", "id": LIST, "name": "Groceries"})
+    await until(lambda: repairs() == [])
+    ben = await people()
+    await ben.add_list("list-ben001", "groceries")
+    await connect(hass, ben)
+    assert [kind for kind, _ in repairs()] == ["same_name"]
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert repairs() == []

@@ -37,5 +37,15 @@
     "group_gone": { "message": "This group no longer exists. Remove it from Home Assistant." },
     "item_gone": { "message": "That item was deleted in the meantime." },
     "removed": { "message": "Home Assistant was disconnected from this group in the app." }
+  },
+  "issues": {
+    "same_name": {
+      "title": "Voice assistants can't tell {list} and {other} apart",
+      "description": "Both to-do lists answer to \"{name}\". When you add something by voice, it can fail or end up on the wrong list.\n\nTo fix it, go to **Settings**, **Voice assistants**, **Expose** and select the list you don't use by voice. Turn off Assist for it, or give it other names and aliases."
+    },
+    "similar_name": {
+      "title": "Voice assistants may mix up {list} and {other}",
+      "description": "{list} answers to \"{name}\" and {other} answers to \"{other_name}\". When you add something by voice, it can end up on the wrong list.\n\nTo fix it, go to **Settings**, **Voice assistants**, **Expose** and select the list you don't use by voice. Turn off Assist for it, or give it other names and aliases."
+    }
   }
 }
