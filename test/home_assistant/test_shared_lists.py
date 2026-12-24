@@ -5,12 +5,14 @@ from collections.abc import Callable
 import time
 from typing import Any
 
+import probatio as vol
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.shared_lists import api
 from custom_components.shared_lists.const import DOMAIN
 from custom_components.shared_lists.names import find_clashes, fix_clash
+from homeassistant.components.homeassistant.const import DATA_EXPOSED_ENTITIES
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
@@ -399,11 +401,27 @@ async def test_warns_about_names_that_voice_mixes_up(
 
 
 @pytest.fixture
-async def mixed_up(hass: HomeAssistant, ana: Any) -> str:
-    """Home Assistant's own list answers to the names of Ana's list."""
+async def voice(hass: HomeAssistant) -> None:
+    """Home Assistant with what an AI assistant needs."""
     for component in ("homeassistant", "intent", "llm", "repairs"):
         assert await async_setup_component(hass, component, {})
     hass.config.components.add("conversation")
+
+
+async def assistant(hass: HomeAssistant) -> llm.APIInstance:
+    """Return the tools and instructions that an AI assistant gets."""
+    context = llm.LLMContext("test", Context(), "en", "conversation", None)
+    return await llm.async_get_api(hass, "assist", context)
+
+
+async def use(hass: HomeAssistant, tool: str, **args: Any) -> llm.ToolResult:
+    """Use a tool as an AI assistant does."""
+    return await (await assistant(hass)).async_call_tool(llm.ToolInput(tool, args))
+
+
+@pytest.fixture
+async def mixed_up(hass: HomeAssistant, voice: None, ana: Any) -> str:
+    """Home Assistant's own list answers to the names of Ana's list."""
     own = MockConfigEntry(domain="shopping_list")
     own.add_to_hass(hass)
     assert await hass.config_entries.async_setup(own.entry_id)
@@ -438,36 +456,28 @@ async def test_fix_names_on_screen(hass: HomeAssistant, mixed_up: str) -> None:
 
 async def test_fix_names_by_voice(hass: HomeAssistant, mixed_up: str, people: Any) -> None:
     """An AI assistant is told about the names and can fix them, but only after a yes."""
-
-    async def assistant() -> llm.APIInstance:
-        context = llm.LLMContext("test", Context(), "en", "conversation", None)
-        return await llm.async_get_api(hass, "assist", context)
-
-    async def use(tool: str, **args: Any) -> llm.ToolResult:
-        return await (await assistant()).async_call_tool(llm.ToolInput(tool, args))
-
     before = await shown(hass, mixed_up)
     add, fix = "todo__HassListAddItem", "shared_lists__fix_list_names"
-    assert GROCERIES in (await assistant()).api_prompt
+    assert GROCERIES in (await assistant(hass)).api_prompt
     with pytest.raises(MatchFailedError):
-        await use(add, item="Thyme", name="Groceries")
+        await use(hass, add, item="Thyme", name="Groceries")
     # After a no, the assistant can still reach the list.
-    await use(add, item="Salt", name=GROCERIES)
-    assert (await use(fix, other_list=mixed_up, person_said_yes=False)).error
+    await use(hass, add, item="Salt", name=GROCERIES)
+    assert (await use(hass, fix, other_list=mixed_up, person_said_yes=False)).error
     assert "groceries" in aliases(hass, mixed_up)
-    assert not (await use(fix, other_list=mixed_up, person_said_yes=True)).error
+    assert not (await use(hass, fix, other_list=mixed_up, person_said_yes=True)).error
     for name in ("Groceries", "grocery"):
-        await use(add, item="Thyme", name=name)
+        await use(hass, add, item="Thyme", name=name)
     assert [item["summary"] for item in await shown(hass)] == ["Salt", "Thyme", "Thyme"]
     assert await shown(hass, mixed_up) == before
-    after = await assistant()
+    after = await assistant(hass)
     assert fix not in [tool.name for tool in after.tools]
-    assert GROCERIES not in after.api_prompt
+    assert "mixed up" not in after.api_prompt
 
     # A list whose own name clashes gets another name.
     er.async_get(hass).async_update_entity(mixed_up, name="Groceries")
     await hass.async_block_till_done()
-    await use(fix, other_list=mixed_up, person_said_yes=True)
+    await use(hass, fix, other_list=mixed_up, person_said_yes=True)
     await hass.async_block_till_done()
     assert hass.states.get(mixed_up).name == "Home Assistant Groceries"
     assert not ir.async_get(hass).issues
@@ -482,3 +492,56 @@ async def test_fix_names_by_voice(hass: HomeAssistant, mixed_up: str, people: An
     names = {state.name for state in hass.states.async_all("todo")}
     assert names == {"Groceries", "Home Groceries", "Home Assistant Groceries"}
     assert not ir.async_get(hass).issues
+
+
+async def test_start_a_list_by_voice(
+    hass: HomeAssistant, voice: None, ana: Any, people: Any
+) -> None:
+    """An AI assistant can start a list after a yes, but not a second one with the same name."""
+    start = "shared_lists__start_list"
+    camping = {"list_name": "Camping", "for_shopping": True, "items": ["2 lb pasta", "tent pegs"]}
+    await connect(hass, ana)
+    # New entities stay away from voice assistants unless someone decides otherwise.
+    hass.data[DATA_EXPOSED_ENTITIES].async_set_expose_new_entities("conversation", False)
+    assert start in (await assistant(hass)).api_prompt
+    [tool] = [tool for tool in (await assistant(hass)).tools if tool.name == start]
+    schema = vol.to_openapi(tool.parameters)["properties"]
+    assert schema["list_name"].keys() == {"type", "description"}
+    assert (await use(hass, start, **camping, person_said_yes=False)).error
+    nameless = {"list_name": " ", "for_shopping": True, "person_said_yes": True}
+    assert (await use(hass, start, **nameless)).error
+    assert hass.states.get("todo.camping") is None
+
+    result = await use(hass, start, **camping, person_said_yes=True)
+    assert not result.error, result
+    await until(lambda: state(hass, "todo.camping") == "2")
+    await hass.async_block_till_done()
+    hello = await ana.hello()
+    [made] = [found for found in hello["lists"] if found["name"] == "Camping"]
+    assert made["shopping"]
+    items = [item for item in hello["items"] if item["listId"] == made["id"]]
+    assert {(item["text"], item["quantity"], item["unit"]) for item in items} == {
+        ("Pasta", 2, "lb"),
+        ("Tent pegs", None, ""),
+    }
+    await use(hass, "todo__HassListAddItem", item="Rope", name="camping")
+    await until(lambda: state(hass, "todo.camping") == "3")
+
+    again = await use(
+        hass, start, list_name="my camping list", for_shopping=True, person_said_yes=True
+    )
+    assert again.error and "todo.camping" in again.data["error"]
+    async_expose_entity(hass, "conversation", "todo.camping", False)
+    hidden = await use(hass, start, **camping, person_said_yes=True)
+    assert hidden.error and "Expose" in hidden.data["error"]
+
+    # With two groups of the same name, the assistant has to pick one.
+    ben = await people()
+    await connect(hass, ben)
+    assert '"Home", "Home 2"' in (await assistant(hass)).api_prompt
+    chores = {"list_name": "Chores", "for_shopping": False, "person_said_yes": True}
+    with pytest.raises(vol.Invalid):
+        await use(hass, start, **chores)
+    assert not (await use(hass, start, **chores, group="Home 2")).error
+    names = [{found["name"] for found in (await who.hello())["lists"]} for who in (ana, ben)]
+    assert sorted("Chores" in found for found in names) == [False, True]

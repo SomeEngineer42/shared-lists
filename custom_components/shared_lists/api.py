@@ -168,6 +168,8 @@ class Group:
         self.lists: dict[str, dict[str, Any]] = {}
         self.items: dict[str, dict[str, Any]] = {}
         self.name = ""
+        # Lists that were started by voice, which voice assistants have to be able to use.
+        self.started_by_voice: set[str] = set()
         # False once a connection that broke couldn't be restored at the first try.
         self.available = False
         self._seq = -1

@@ -95,7 +95,7 @@ connected. [How to connect it](home-assistant.md).
 
 | Case | What happens |
 |---|---|
-| What it can do | See, add, change, tick off and delete items in every list of the group, for anyone who can use that Home Assistant. It can't invite, remove anyone or change settings. |
+| What it can do | Start lists, and see, add, change, tick off and delete items in every list of the group, for anyone who can use that Home Assistant. It can't invite, remove anyone or change settings. |
 | Who can connect it | Anyone who can get an invite link. |
 | Can it become an owner? | No. It never takes over, and nobody can make it one. |
 | An owner disconnects it in the app | It loses access at once and gets no copy. The items it added stay. Home Assistant asks for a new invite link. |

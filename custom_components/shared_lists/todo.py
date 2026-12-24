@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.todo import (
     TodoItem,
     TodoItemStatus,
@@ -16,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SharedListsConfigEntry
 from .api import Group, SharedListsError, new_id
-from .const import DOMAIN, signal_changed
+from .const import ASSISTANT, DOMAIN, signal_changed
 
 PARALLEL_UPDATES = 0
 
@@ -83,6 +84,9 @@ class SharedList(TodoListEntity):
         """Follow changes."""
         signal = signal_changed(self._entry_id)
         self.async_on_remove(async_dispatcher_connect(self.hass, signal, self._update))
+        if self._list_id in self._group.started_by_voice:
+            self._group.started_by_voice.discard(self._list_id)
+            async_expose_entity(self.hass, ASSISTANT, self.entity_id, True)
         self._read()
 
     @callback

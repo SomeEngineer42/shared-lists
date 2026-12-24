@@ -19,9 +19,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.start import async_at_started
 from homeassistant.loader import IntegrationNotLoaded, async_get_loaded_integration
 
-from .const import DOMAIN
+from .const import ASSISTANT, DOMAIN
 
-ASSISTANT = "conversation"
 HELP = (
     "https://github.com/SomeEngineer42/shared-lists/blob/main/docs/home-assistant.md"
     "#when-voice-uses-the-wrong-list"
@@ -55,6 +54,17 @@ def _singular(word: str) -> str:
     if len(word) > 4 and word.endswith("ies"):
         return f"{word[:-3]}y"
     return word[:-1] if len(word) > 3 and word.endswith("s") and word[-2] != "s" else word
+
+
+@callback
+def find_list(hass: HomeAssistant, name: str) -> State | None:
+    """Return a to-do list that already goes by this name or a similar one."""
+    registry = er.async_get(hass)
+    for state in hass.states.async_all(TODO_DOMAIN):
+        names = [state.name, *_names(hass, state, registry.async_get(state.entity_id))]
+        if _similar(name) in map(_similar, names):
+            return state
+    return None
 
 
 @dataclass(frozen=True)
