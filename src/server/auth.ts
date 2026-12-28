@@ -2,6 +2,7 @@ import { LIMITS, SESSION_LIFETIME } from "../shared/limits";
 import type { AccountAnswer, Credentials, LeftGroup } from "../shared/protocol";
 import type { Env } from "./env";
 import { finishGoogleSignIn, googleReady, googleSignInUrl, newAttempt } from "./google";
+import { recordError } from "./metrics";
 
 // The __Host- prefix makes browsers refuse the cookie from any other site, including subdomains.
 const SESSION = "__Host-session";
@@ -69,7 +70,7 @@ export async function finishGoogle(request: Request, env: Env): Promise<Response
     const { session, isNew } = await account.signIn(person);
     return done(isNew ? "new" : "ok", sessionCookie(session));
   } catch (error) {
-    console.error("Signing in failed:", error);
+    recordError(env, "Google sign-in", error);
     return done("failed");
   }
 }

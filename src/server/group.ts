@@ -42,6 +42,7 @@ import { isOp, parseMessage } from "../shared/validate";
 import { copyFor } from "./copies";
 import { randomToken, sameSecret, sha256 } from "./crypto";
 import type { Env } from "./env";
+import { record, recordError } from "./metrics";
 import { holdUntilReset, servicePace } from "./pace";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: ApiError };
@@ -420,7 +421,7 @@ export class Group extends DurableObject<Env> {
         if (!target.automatic) await this.copyListsFor(target);
       } catch (error) {
         // Removing someone has to work even when the copy doesn't.
-        console.error("Copying lists for a removed member failed:", error);
+        recordError(this.env, "Copying lists for a removed member", error);
       }
       // Things may have changed while the copy was made.
       if (!this.exists() || this.member(me.id)?.role !== "owner") return fail("forbidden");
@@ -551,10 +552,16 @@ export class Group extends DurableObject<Env> {
       server.close(code, reason);
       return response;
     };
-    if (!this.exists()) return refuse(CLOSE.noGroup, "no such group");
+    if (!this.exists()) {
+      record(this.env, { kind: "refused", reason: "no-group" });
+      return refuse(CLOSE.noGroup, "no such group");
+    }
     const token = offered.find((p) => p.startsWith(WS_TOKEN_PREFIX))?.slice(WS_TOKEN_PREFIX.length);
     const me = await this.authenticate(token ?? "");
-    if (!me) return refuse(CLOSE.removed, "not a member");
+    if (!me) {
+      record(this.env, { kind: "refused", reason: "not-member" });
+      return refuse(CLOSE.removed, "not a member");
+    }
 
     const open = this.ctx.getWebSockets(me.id);
     if (open.length >= LIMITS.connectionsPerMember) open[0]!.close(1013, "too many connections");
@@ -571,6 +578,7 @@ export class Group extends DurableObject<Env> {
       if (utcDay(state.active[me.id] ?? 0) !== utcDay(now)) {
         state.active[me.id] = now;
         this.state = state;
+        record(this.env, { kind: "visit" });
       }
     }
     this.send(server, this.hello(me.id, Number(url.searchParams.get("since") ?? -1)));
@@ -578,18 +586,33 @@ export class Group extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    try {
+      await this.receive(ws, data);
+    } catch (error) {
+      recordError(this.env, "Saving changes", error);
+      throw error;
+    }
+  }
+
+  private async receive(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const now = Date.now();
     const seen = this.recent.get(ws);
     const window = seen && now - seen.since < 10_000 ? seen : { since: now, count: 0 };
     window.count++;
     this.recent.set(ws, window);
-    if (window.count > LIMITS.messagesPerTenSeconds) return ws.close(CLOSE.tooFast, "too fast");
+    if (window.count > LIMITS.messagesPerTenSeconds) {
+      record(this.env, { kind: "refused", reason: "too-fast" });
+      return ws.close(CLOSE.tooFast, "too fast");
+    }
 
     const memberId = ws.deserializeAttachment() as string;
     const me = this.exists() ? this.member(memberId) : undefined;
     if (!me) return ws.close(CLOSE.removed, "removed");
     const msg = typeof data === "string" ? parseMessage(data) : null;
-    if (!msg) return ws.close(1008, "invalid message");
+    if (!msg) {
+      record(this.env, { kind: "refused", reason: "bad-message" });
+      return ws.close(1008, "invalid message");
+    }
 
     const state = this.state;
     if (state.day !== utcDay(now)) {
@@ -598,6 +621,7 @@ export class Group extends DurableObject<Env> {
     }
     const used = state.changes[memberId] ?? 0;
     if (used + msg.ops.length > LIMITS.changesPerMemberPerDay) {
+      record(this.env, { kind: "push", outcome: "held", changes: msg.ops.length });
       return this.send(ws, { t: "pace", id: msg.id, pace: holdUntilReset(now) });
     }
 
@@ -654,6 +678,11 @@ export class Group extends DurableObject<Env> {
         places: [...changed.place.values()],
       });
     }
+    record(this.env, {
+      kind: "push",
+      outcome: rejected[0]?.reason ?? "ok",
+      changes: msg.ops.length,
+    });
     this.send(ws, { t: "ack", id: msg.id, ...(rejected.length > 0 && { rejected }) });
   }
 
@@ -665,6 +694,15 @@ export class Group extends DurableObject<Env> {
 
   /** Permanently removes what was deleted long enough ago. */
   override async alarm(): Promise<void> {
+    try {
+      await this.clearDeleted();
+    } catch (error) {
+      recordError(this.env, "Clearing out deleted items", error);
+      throw error;
+    }
+  }
+
+  private async clearDeleted(): Promise<void> {
     if (!this.exists()) return;
     const cutoff = Date.now() - DELETED_LIFETIME;
     const old = "deleted = 1 AND json_extract(stamps, '$.deleted') <= ?";

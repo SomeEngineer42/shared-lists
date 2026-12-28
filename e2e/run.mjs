@@ -116,6 +116,27 @@ try {
     await ana.page.getByRole("link", { name: "To-do" }).waitFor();
   });
 
+  await step("A crash is reported without its message", async () => {
+    const report = ana.page.waitForRequest((r) => r.url().endsWith("/api/problem"));
+    // Fails inside the app's own code, which is where the report has to point.
+    await ana.page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get() {
+          delete document.visibilityState;
+          throw new TypeError("Secret present");
+        },
+      });
+      dispatchEvent(new Event("online"));
+    });
+    const { name, place, ...rest } = JSON.parse((await report).postData());
+    assert.equal(name, "TypeError");
+    assert.match(place, /^index-[\w-]+\.js:\d+:\d+$/);
+    assert.deepEqual(rest, {});
+    assert.equal((await (await report).response()).status(), 200);
+    assert.deepEqual(problems.splice(0), ["Secret present"]);
+  });
+
   await step("Ana invites Ben with a link", async () => {
     await ana.page.getByRole("link", { name: "Share" }).click();
     await ana.page.getByRole("button", { name: "Get an invite link" }).click();
