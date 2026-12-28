@@ -1,5 +1,6 @@
 import { randomToken } from "./crypto";
 import type { Env } from "./env";
+import { recordError } from "./metrics";
 
 /** What Google says about the person who signed in. */
 export interface GooglePerson {
@@ -71,8 +72,8 @@ export async function finishGoogleSignIn(
   });
   const answer = (await response.json()) as { id_token?: string; error?: string };
   if (!response.ok || !answer.id_token) {
-    // Such as "invalid_client" when the secret is wrong. Shows in the Worker's live logs.
-    console.error("Google refused the sign-in:", answer.error);
+    // Such as "invalid_client" when the secret is wrong. The health check shows it.
+    recordError(env, "Google refused a sign-in", answer.error);
     return null;
   }
 
@@ -87,7 +88,7 @@ export async function finishGoogleSignIn(
     typeof claims.sub !== "string" ||
     claims.sub === ""
   ) {
-    console.error("Google's answer was not for this sign-in");
+    recordError(env, "Google sign-in", "The answer was not for this sign-in");
     return null;
   }
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");

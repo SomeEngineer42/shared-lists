@@ -112,6 +112,15 @@ case. Keep it in step with the code.
   every device they have finds the same copy, even if the old group is gone by then.
 - A copy costs a written row for each list, item, remembered category, store and aisle, hence the daily limit.
 
+### Health of the live service
+
+- The service counts requests, saved changes, daily visits, refusals and errors (`src/server/metrics.ts`),
+  and the app reports when it crashes (`src/web/problems.ts`). None of it says who did something or what
+  is on a list: no ids, names, texts or addresses. Cloudflare keeps it for three months.
+- Cloudflare's own logs stay off, because they would keep IP addresses and people's tokens.
+- [The health check](.claude/skills/health/SKILL.md) is a skill for Claude. It tries the live service,
+  reads those counts and Cloudflare's numbers, and compares use with the limits of the free plan.
+
 ### Home Assistant
 
 - `custom_components/listfellow` is the integration. It has to be there, next to `hacs.json`, for

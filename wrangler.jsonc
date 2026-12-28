@@ -26,10 +26,14 @@
     { "name": "CREATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
     { "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
   ],
+  // Counts for the health check, without anything about people or their lists. See metrics.ts.
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "listfellow" }],
   "vars": {
     // How hard devices may use the service: "live", "batch" or "open". See src/server/pace.ts.
     "PACE": "live"
   },
+  // Stays off, because these logs would keep people's IP addresses and the tokens that open their
+  // groups. Errors go to METRICS instead.
   "observability": { "enabled": false },
   // What a pull request's preview runs with. Cloudflare's preview build fails without this block, and
   // nothing above except assets, migrations and observability carries over, so repeat new bindings here.
@@ -45,6 +49,7 @@
       { "name": "CREATE_LIMIT", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
       { "name": "API_LIMIT", "namespace_id": "2002", "simple": { "limit": 120, "period": 60 } }
     ],
+    "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "listfellow_previews" }],
     "vars": { "PACE": "live" }
   }
 }

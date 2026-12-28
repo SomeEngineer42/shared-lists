@@ -6,6 +6,8 @@ export interface Env {
   ACCOUNTS: DurableObjectNamespace<Account>;
   CREATE_LIMIT: RateLimit;
   API_LIMIT: RateLimit;
+  /** Counts for the health check. See metrics.ts. */
+  METRICS: AnalyticsEngineDataset;
   PACE: string;
   /** Secrets. Google sign-in is offered only when both are set. */
   GOOGLE_CLIENT_ID?: string;
